@@ -43,7 +43,6 @@ import com.dhatech.roku.airplay.session.SessionState
 import com.dhatech.roku.capture.AlacAudioEncoder
 import com.dhatech.roku.capture.AudioFrameSource
 import com.dhatech.roku.capture.AudioPcmSource
-import com.dhatech.roku.capture.KeyFrameVideoBuffer
 import com.dhatech.roku.capture.ScreenEncoder
 import com.dhatech.roku.capture.VideoFormat
 import com.dhatech.roku.cast.R
@@ -53,16 +52,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.Closeable
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Foreground service running AirPlay screen & audio casting, adaptive bitrate
@@ -84,8 +79,6 @@ class MirrorService : Service() {
 
     @Volatile
     private var manualStopRequested: Boolean = false
-
-    private val cleanupLock = Any()
 
     private var encoder: ScreenEncoder? = null
     private var audioEncoder: AudioFrameSource? = null
@@ -456,10 +449,10 @@ class MirrorService : Service() {
         )
         session = mirrorSession
 
-        val connectionLostError = AtomicReference<Throwable?>(null)
+        var connectionLostError: Throwable? = null
         val streamingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         mirrorSession.onConnectionLost = { error ->
-            connectionLostError.compareAndSet(null, error)
+            connectionLostError = error
             streamingScope.cancel()
         }
 
@@ -532,13 +525,28 @@ class MirrorService : Service() {
             )
 
             if (screenEncoder != null && stream != null) {
-                streamVideoFrames(screenEncoder, stream)
+                var sentConfig = false
+                screenEncoder.frames()
+                    .buffer(
+                        FRAME_BUFFER,
+                        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+                    )
+                    .collect { frame ->
+                        if (frame.isCodecConfig) {
+                            val sets = NaluRepacker.parseParameterSets(frame.data) ?: return@collect
+                            stream.sendCodecConfig(sets, liveWidth, liveHeight, frame.presentationTimeUs)
+                            sentConfig = true
+                            return@collect
+                        }
+                        if (!sentConfig) return@collect
+                        stream.sendVideoFrame(frame.data, frame.presentationTimeUs)
+                    }
             } else {
                 streamingScope.launch { delay(Long.MAX_VALUE) }.join()
             }
-            connectionLostError.get()?.let { throw it }
+            connectionLostError?.let { throw it }
         } catch (e: CancellationException) {
-            val lost = connectionLostError.get()
+            val lost = connectionLostError
             if (lost != null) throw lost
             throw e
         } finally {
@@ -647,36 +655,6 @@ class MirrorService : Service() {
         )
     }
 
-    private suspend fun streamVideoFrames(screenEncoder: ScreenEncoder, stream: MirrorStream) = coroutineScope {
-        val frameBuffer = KeyFrameVideoBuffer(FRAME_BUFFER) {
-            screenEncoder.requestKeyFrame()
-        }
-        val producer = launch(Dispatchers.Default) {
-            try {
-                screenEncoder.frames().collect { frame ->
-                    frameBuffer.offer(frame)
-                }
-            } finally {
-                frameBuffer.close()
-            }
-        }
-        try {
-            var sentConfig = false
-            frameBuffer.consume { frame ->
-                if (frame.isCodecConfig) {
-                    val sets = NaluRepacker.parseParameterSets(frame.data) ?: return@consume
-                    stream.sendCodecConfig(sets, liveWidth, liveHeight, frame.presentationTimeUs)
-                    sentConfig = true
-                } else if (sentConfig) {
-                    stream.sendVideoFrame(frame.data, frame.presentationTimeUs)
-                }
-            }
-        } finally {
-            producer.cancel()
-            frameBuffer.close()
-        }
-    }
-
     private suspend fun pumpAudio(encoder: AudioFrameSource, session: MirrorSession) {
         session.modernAudio?.let { modern ->
             encoder.frames().collect { frame ->
@@ -695,36 +673,24 @@ class MirrorService : Service() {
 
     private fun stopMirroring() {
         manualStopRequested = true
-        val runningJob = sessionJob
-        sessionJob = null
-        runningJob?.cancel()
+        sessionJob?.cancel()
+        scope.launch(Dispatchers.IO) { cleanupAll() }
         MirrorController.publishMicSilenced(false)
         MirrorController.publish(SessionState.Idle)
-        scope.launch(Dispatchers.IO + NonCancellable) {
-            cleanupAll()
-            withContext(Dispatchers.Main) { stopSelf() }
-        }
+        stopSelf()
     }
 
-    private fun detachAttemptCloseablesLocked(): List<Closeable> {
-        val closeables = listOfNotNull<Closeable>(
-            encoder,
-            audioEncoder,
-            session,
-            raopSession,
-            airPlay2Session,
-        )
+    private fun cleanupAttemptResourcesOnly() {
+        runCatching { encoder?.close() }
+        runCatching { audioEncoder?.close() }
+        runCatching { session?.close() }
+        runCatching { raopSession?.close() }
+        runCatching { airPlay2Session?.close() }
         encoder = null
         audioEncoder = null
         session = null
         raopSession = null
         airPlay2Session = null
-        return closeables
-    }
-
-    private fun cleanupAttemptResourcesOnly() {
-        val closeables = synchronized(cleanupLock) { detachAttemptCloseablesLocked() }
-        closeables.forEach { closeable -> runCatching { closeable.close() } }
     }
 
     private fun cleanupAllAndStop() {
@@ -732,27 +698,15 @@ class MirrorService : Service() {
         stopSelf()
     }
 
-    private fun cleanupAll(closeAsync: Boolean = false) {
-        val closeables = synchronized(cleanupLock) {
-            metricJob?.cancel()
-            metricJob = null
-            val list = detachAttemptCloseablesLocked()
-            projectionCallback?.let { cb -> runCatching { projection?.unregisterCallback(cb) } }
-            projectionCallback = null
-            runCatching { projection?.stop() }
-            projection = null
-            releaseWakeLock()
-            list
-        }
-        if (closeables.isNotEmpty()) {
-            if (closeAsync) {
-                Thread({
-                    closeables.forEach { c -> runCatching { c.close() } }
-                }, "kite-service-cleanup").apply { isDaemon = true }.start()
-            } else {
-                closeables.forEach { c -> runCatching { c.close() } }
-            }
-        }
+    private fun cleanupAll() {
+        metricJob?.cancel()
+        metricJob = null
+        cleanupAttemptResourcesOnly()
+        projectionCallback?.let { cb -> runCatching { projection?.unregisterCallback(cb) } }
+        projectionCallback = null
+        runCatching { projection?.stop() }
+        projection = null
+        releaseWakeLock()
         runCatching { (application as KiteApplication).audioRouting.restoreDefaultRouting() }
         runCatching {
             getSystemService(android.net.ConnectivityManager::class.java)
@@ -856,7 +810,7 @@ class MirrorService : Service() {
     private fun Intent.bitRateOverride(): Int? = getIntExtra(EXTRA_BIT_RATE, 0).takeIf { it > 0 }
 
     override fun onDestroy() {
-        cleanupAll(closeAsync = true)
+        cleanupAll()
         scope.cancel()
         MirrorController.onPublish = null
         super.onDestroy()

@@ -45,11 +45,8 @@ object NsdDiscoverySource {
             Collections.synchronizedMap(linkedMapOf())
         val raopNames: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
         val resolveMutex = Mutex()
-        val callbacks: MutableList<NsdManager.DiscoveryListener> =
-            Collections.synchronizedList(mutableListOf())
-        val infoCallbacks: MutableList<NsdManager.ServiceInfoCallback> =
-            Collections.synchronizedList(mutableListOf())
-        val serviceKeys: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf())
+        val callbacks = mutableListOf<NsdManager.DiscoveryListener>()
+        val infoCallbacks = mutableListOf<NsdManager.ServiceInfoCallback>()
 
         fun publish() {
             synchronized(found) { scope.trySend(found.toMap()) }
@@ -75,8 +72,7 @@ object NsdDiscoverySource {
                     clientName = clientName,
                 ) ?: base
             }
-            val key = receiver.endpointKey
-            serviceKeys["$serviceType:$serviceName"] = key
+            val key = "${receiver.address.hostAddress}:${receiver.port}"
             synchronized(found) {
                 val existing = found[key]
                 val withRaop = if (hasMatchingRaop(raopNames, receiver, serviceName)) {
@@ -123,9 +119,12 @@ object NsdDiscoverySource {
             if (service.serviceType.startsWith("_raop")) {
                 raopNames.remove(service.serviceName)
             }
-            val removedKey = serviceKeys.remove("${service.serviceType}:${service.serviceName}")
-                ?: return
-            val removed = synchronized(found) { found.remove(removedKey) != null }
+            val cleanName = service.serviceName.substringAfter('@', service.serviceName)
+            val removed = synchronized(found) {
+                val toRemove = found.entries.filter { it.value.name == cleanName }.map { it.key }
+                toRemove.forEach { found.remove(it) }
+                toRemove.isNotEmpty()
+            }
             if (removed) publish()
         }
     }
@@ -158,13 +157,11 @@ object NsdDiscoverySource {
         session.publish()
 
         awaitClose {
-            val discoveryListeners = synchronized(session.callbacks) { session.callbacks.toList() }
-            discoveryListeners.forEach { listener ->
+            session.callbacks.forEach { listener ->
                 runCatching { nsd.stopServiceDiscovery(listener) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val infoList = synchronized(session.infoCallbacks) { session.infoCallbacks.toList() }
-                infoList.forEach { cb ->
+                session.infoCallbacks.forEach { cb ->
                     runCatching { nsd.unregisterServiceInfoCallback(cb) }
                 }
             }

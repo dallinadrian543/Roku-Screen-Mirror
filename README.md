@@ -28,7 +28,7 @@ Android AirPlay sender (`com.dhatech.roku.cast`). Mirrors your phone's screen â€
 
 ## Building
 
-Debug builds integrate LeakCanary for leak detection; release builds use R8 full-mode code and resource shrinking, 16 KB ELF/ZIP-aligned native libraries, strict Android Lint, and App Bundle (`AAB`) packaging configuration.
+Release builds use R8 full-mode code and resource shrinking, 16 KB ELF/ZIP-aligned native libraries, strict Android Lint, and App Bundle (`AAB`) packaging configuration.
 
 ```sh
 ./gradlew :app:assembleDebug

@@ -50,7 +50,6 @@ class AudioStream(
      * frame, and the receiver counts on the repeats to fill it.
      */
     private val recentFrames = ArrayDeque<TimedFrame>(FRAME_REPEATS)
-    private val frameLock = Any()
 
     /** Wire packets by sequence number, for answering retransmit requests. */
     private val resendCache = LinkedHashMap<Int, ByteArray>()
@@ -144,7 +143,6 @@ class AudioStream(
     fun sendAudioFrame(frame: ByteArray) = sendFrame(frame, encrypt = true)
 
     private fun sendFrame(payload: ByteArray, encrypt: Boolean) {
-        if (closed.get()) return
         val outgoing = TimedFrame(
             sequenceNumber = sequenceNumber,
             rtpTimestamp = rtpTimestamp,
@@ -154,20 +152,15 @@ class AudioStream(
         sequenceNumber = (sequenceNumber + 1) and 0xFFFF
         rtpTimestamp += samplesPerFrame
 
-        val framesToSend = synchronized(frameLock) {
-            if (closed.get()) return
-            if (recentFrames.size == FRAME_REPEATS) recentFrames.removeFirst()
-            recentFrames.addLast(outgoing)
-            recentFrames.toList()
-        }
+        if (recentFrames.size == FRAME_REPEATS) recentFrames.removeFirst()
+        recentFrames.addLast(outgoing)
 
         // Oldest first, so the receiver sees ascending sequence numbers.
-        framesToSend.forEach(::transmit)
+        recentFrames.forEach(::transmit)
     }
 
     private fun transmit(frame: TimedFrame) {
-        if (closed.get()) return
-        val channel = socket ?: return
+        val channel = socket ?: throw IllegalStateException("Audio channel is not open")
         val bytes = AudioPacket.packet(
             sequenceNumber = frame.sequenceNumber,
             rtpTimestamp = frame.rtpTimestamp,
@@ -202,20 +195,19 @@ class AudioStream(
      */
     fun resend(startSeq: Int, count: Int): List<ByteArray> {
         val found = mutableListOf<ByteArray>()
-        val bounded = count.coerceIn(0, RESEND_CACHE_SIZE)
         val snapshot = synchronized(resendCache) { resendCache.toMap() }
-        for (offset in 0 until bounded) {
+        for (offset in 0 until count) {
             snapshot[(startSeq + offset) and 0xFFFF]?.let(found::add)
         }
         return found
     }
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        closed.set(true)
         syncThread?.interrupt()
         runCatching { socket?.close() }
         socket = null
-        synchronized(frameLock) { recentFrames.clear() }
+        recentFrames.clear()
         synchronized(resendCache) { resendCache.clear() }
         Log.i(
             TAG,
