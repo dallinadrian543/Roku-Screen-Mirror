@@ -98,4 +98,10 @@
     <string name="action_choose_device">キャスト先デバイスを選択</string>
     <string name="choose_device_title">デバイスを選択</string>
     <string name="choose_device_subtitle">キャスト先の Roku または AirPlay デバイスを選択してください：</string>
+    <string name="tv_audio_only_chip">テレビで音声再生</string>
+    <string name="settings_section_phone_audio">端末・メディア音声</string>
+    <string name="settings_stream_phone_audio">端末とメディアの全音声を送信</string>
+    <string name="settings_stream_phone_audio_summary">音楽・動画・ゲーム・アプリの音声を AirPlay でテレビに送信します</string>
+    <string name="settings_tv_audio_only">テレビのみで再生（端末の音を消す）</string>
+    <string name="settings_tv_audio_only_summary">端末のスピーカー音量を下げ、テレビ側で十分な音量で再生します</string>
 </resources>

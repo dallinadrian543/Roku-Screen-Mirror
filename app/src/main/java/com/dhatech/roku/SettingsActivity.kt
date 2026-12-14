@@ -70,6 +70,8 @@ class SettingsActivity : AppCompatActivity() {
                         onSetAutoReconnect = viewModel::setAutoReconnect,
                         onSetDrmCompatibilityMode = viewModel::setDrmCompatibilityMode,
                         onSetVideoCallMode = viewModel::setVideoCallMode,
+                        onSetStreamPhoneAudio = viewModel::setStreamPhoneAudio,
+                        onSetTvAudioOnlyMode = viewModel::setTvAudioOnlyMode,
                         onSetMixMicrophoneInCalls = viewModel::setMixMicrophoneInCalls,
                         onSelectMicDevice = viewModel::setPreferredMicDeviceId,
                         onSelectOutputDevice = viewModel::setPreferredOutputDeviceId,

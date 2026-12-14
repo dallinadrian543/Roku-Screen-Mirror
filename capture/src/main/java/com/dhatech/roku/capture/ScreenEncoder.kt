@@ -15,9 +15,13 @@ import android.view.Surface
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import java.io.Closeable
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Captures the screen into a hardware H.264 encoder and emits access units.
@@ -26,13 +30,13 @@ import java.nio.ByteBuffer
  * never touch the CPU or Java heap on the way in. The async MediaCodec callback
  * keeps the encoder off the caller's thread.
  *
- * Rotation is handled by rebuilding the encoder at the swapped dimensions and
- * resizing the virtual display: a MediaCodec cannot be reconfigured in place,
- * and the fresh SPS/PPS it emits re-primes the receiver's decoder on its own.
- *
- * The projection must already be authorised, and on API 34+ a foreground service
- * of type `mediaProjection` has to be running before the capture starts.
+ * On Android 14+ (API 34+), [MediaProjection.createVirtualDisplay] may only be
+ * invoked once per [MediaProjection] instance. Calling [start] creates the
+ * virtual display once and keeps it alive across session reconnects, rotation,
+ * and recoverable codec resets; callers collect [encodedFrames] for as many
+ * sequential transport sessions as needed until [close].
  */
+@Suppress("TooManyFunctions")
 class ScreenEncoder(
     context: Context,
     private val projection: MediaProjection,
@@ -54,19 +58,52 @@ class ScreenEncoder(
     private var callbackThread: HandlerThread? = null
     private var handler: Handler? = null
 
-    /** Dimensions currently being encoded; swaps on rotation. */
+    /** Dimensions currently being encoded; swaps on rotation or content resize. */
     private var currentFormat: VideoFormat = format
 
     private var currentRotation: Int = Surface.ROTATION_0
     private var projectionCallback: MediaProjection.Callback? = null
     private var codecCallback: MediaCodec.Callback? = null
+    private var codecRecoveries = 0
+
+    private val started = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+
+    private val _encodedFrames = MutableSharedFlow<EncodedFrame>(
+        extraBufferCapacity = SHARED_BUFFER_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Hot stream of encoded access units while [start] is active. */
+    val encodedFrames: SharedFlow<EncodedFrame> = _encodedFrames.asSharedFlow()
+
+    /** Most recent SPS/PPS codec config emitted by the encoder. */
+    @Volatile
+    var latestCodecConfig: EncodedFrame? = null
+        private set
+
+    @Volatile
+    var liveWidth: Int = format.width
+        private set
+
+    @Volatile
+    var liveHeight: Int = format.height
+        private set
 
     /**
-     * Invoked on the encoder thread whenever rotation changed the encoded
-     * dimensions, so the sender can put the new geometry in the stream header.
+     * Invoked on the encoder thread whenever rotation or content resize changed
+     * the encoded dimensions, so the sender can put the new geometry in headers.
      */
     @Volatile
     var onDimensionsChanged: ((width: Int, height: Int) -> Unit)? = null
+
+    /** Invoked if the system stops the [MediaProjection] (e.g. lock screen or chip). */
+    @Volatile
+    var onProjectionStopped: (() -> Unit)? = null
+
+    /** Invoked only if the encoder suffers an unrecoverable error. */
+    @Volatile
+    var onFatalError: ((Throwable) -> Unit)? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(displayId: Int) {
@@ -74,7 +111,6 @@ class ScreenEncoder(
             if (displayId != current.displayId) return
             if (current.rotation == currentRotation) return
             currentRotation = current.rotation
-            // Serialise with the codec callbacks by rebuilding on the same thread.
             handler?.post { rebuildForRotation() }
         }
 
@@ -84,63 +120,26 @@ class ScreenEncoder(
     }
 
     /**
-     * Starts capture and emits every access unit. Cancelling the collector tears
-     * the whole pipeline down.
-     *
-     * Buffered rather than conflated: dropping a frame that a later P-frame
-     * references would corrupt the stream until the next IDR.
+     * Starts capture and virtual display creation once per [MediaProjection].
+     * Safe to call multiple times; subsequent calls are no-ops.
      */
-    fun frames(): Flow<EncodedFrame> = callbackFlow {
+    fun start() {
+        if (closed.get() || !started.compareAndSet(false, true)) return
+
         val thread = HandlerThread("kite-encoder").apply { start() }
         callbackThread = thread
         val encoderHandler = Handler(thread.looper)
         handler = encoderHandler
 
-        val callback = object : MediaProjection.Callback() {
-            override fun onStop() {
-                // The user revoked the capture permission from the system UI.
-                Log.i(TAG, "MediaProjection stopped by the system")
-                close()
-            }
-        }
+        val callback = createProjectionCallback(encoderHandler)
         projectionCallback = callback
 
         val encoder = MediaCodec.createEncoderByType(MIME_H264)
         codec = encoder
 
-        val callbackHandler = object : MediaCodec.Callback() {
-            override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
-                // Unused: input arrives through the Surface.
-            }
-
-            override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-                try {
-                    val buffer = codec.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0) {
-                        emit(buffer, info)?.let { trySend(it) }
-                    }
-                } catch (e: IllegalStateException) {
-                    Log.w(TAG, "Output buffer $index went away", e)
-                } finally {
-                    runCatching { codec.releaseOutputBuffer(index, false) }
-                }
-            }
-
-            override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
-                Log.e(TAG, "Encoder error (recoverable=${e.isRecoverable})", e)
-                close(e)
-            }
-
-            override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
-                Log.i(TAG, "Encoder output format: $format")
-            }
-        }
+        val callbackHandler = createCodecCallback(encoderHandler)
         codecCallback = callbackHandler
-
-        encoder.setCallback(
-            callbackHandler,
-            encoderHandler,
-        )
+        encoder.setCallback(callbackHandler, encoderHandler)
 
         try {
             configureEncoder(encoder, currentFormat)
@@ -170,13 +169,119 @@ class ScreenEncoder(
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start capture", e)
+            close()
+            throw e
+        }
+    }
+
+    /**
+     * Convenience cold flow for single-session callers: starts capture on
+     * collection and tears everything down when cancelled.
+     */
+    fun frames(): Flow<EncodedFrame> = callbackFlow {
+        onFatalError = { err -> close(err) }
+        onProjectionStopped = { close() }
+        try {
+            start()
+        } catch (e: Exception) {
             close(e)
+            return@callbackFlow
+        }
+        encodedFrames.collect { frame ->
+            trySend(frame)
+        }
+        awaitClose { close() }
+    }
+
+    private fun createProjectionCallback(encoderHandler: Handler): MediaProjection.Callback =
+        object : MediaProjection.Callback() {
+            override fun onStop() {
+                Log.i(TAG, "MediaProjection stopped by the system")
+                onProjectionStopped?.invoke()
+                close()
+            }
+
+            override fun onCapturedContentResize(width: Int, height: Int) {
+                if (width <= 0 || height <= 0) return
+                encoderHandler.post { rebuildForSize(width, height) }
+            }
+
+            override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                Log.d(TAG, "Captured content visibility changed: isVisible=$isVisible")
+            }
         }
 
-        awaitClose {
-            runCatching { displayManager?.unregisterDisplayListener(displayListener) }
-            runCatching { projection.unregisterCallback(callback) }
-            releaseResources()
+    private fun createCodecCallback(encoderHandler: Handler): MediaCodec.Callback = object : MediaCodec.Callback() {
+        override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
+            // Unused: input arrives through the Surface.
+        }
+
+        override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+            try {
+                val buffer = codec.getOutputBuffer(index)
+                if (buffer != null && info.size > 0) {
+                    val emitted = emit(buffer, info)
+                    if (emitted.isCodecConfig) {
+                        latestCodecConfig = emitted
+                    }
+                    codecRecoveries = 0
+                    _encodedFrames.tryEmit(emitted)
+                }
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Output buffer $index went away", e)
+            } finally {
+                runCatching { codec.releaseOutputBuffer(index, false) }
+            }
+        }
+
+        override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
+            Log.e(TAG, "Encoder error (recoverable=${e.isRecoverable}, transient=${e.isTransient})", e)
+            if (!closed.get() && codecRecoveries < MAX_CODEC_RECOVERIES) {
+                codecRecoveries++
+                encoderHandler.post { recoverCodec(e) }
+            } else {
+                onFatalError?.invoke(e)
+                close()
+            }
+        }
+
+        override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
+            Log.i(TAG, "Encoder output format: $format")
+        }
+    }
+
+    private fun recoverCodec(cause: MediaCodec.CodecException) {
+        if (closed.get()) return
+        val vd = virtualDisplay ?: run {
+            onFatalError?.invoke(cause)
+            close()
+            return
+        }
+        val oldCodec = codec
+        val oldSurface = inputSurface
+        Log.w(TAG, "Attempting encoder recovery #$codecRecoveries on existing VirtualDisplay")
+        runCatching {
+            vd.setSurface(null)
+            runCatching { oldCodec?.stop() }
+            runCatching { oldCodec?.release() }
+            runCatching { oldSurface?.release() }
+
+            val newCodec = MediaCodec.createEncoderByType(MIME_H264)
+            configureEncoder(newCodec, currentFormat)
+            val newSurface = newCodec.createInputSurface()
+            newCodec.setCallback(
+                codecCallback ?: error("encoder callback unavailable"),
+                handler,
+            )
+            newCodec.start()
+            codec = newCodec
+            inputSurface = newSurface
+            vd.setSurface(newSurface)
+            Log.i(TAG, "Encoder recovery succeeded")
+        }.onFailure { err ->
+            Log.e(TAG, "Encoder recovery failed", err)
+            onFatalError?.invoke(err)
+            close()
         }
     }
 
@@ -254,25 +359,25 @@ class ScreenEncoder(
         throw lastError ?: IllegalStateException("Unable to configure H.264 encoder")
     }
 
-    /**
-     * Rebuilds the encoder for the post-rotation dimensions.
-     *
-     * The new encoder is started before the old one is torn down, so a failure
-     * anywhere leaves the old pipeline intact except for the moment its surface
-     * is detached — and that is restored in the failure path.
-     */
     private fun rebuildForRotation() {
-        val screen = display
-        val virtualDisplay = virtualDisplay
-        val oldCodec = codec
-        val oldSurface = inputSurface
-        if (screen == null || virtualDisplay == null) return
-        if (oldCodec == null || oldSurface == null) return
-
+        val screen = display ?: return
         val (realWidth, realHeight) = screen.realSize()
+        rebuildForSize(realWidth, realHeight)
+    }
+
+    /**
+     * Rebuilds the encoder for the post-rotation or resized dimensions while
+     * reusing the existing [VirtualDisplay].
+     */
+    private fun rebuildForSize(rawWidth: Int, rawHeight: Int) {
+        if (closed.get()) return
+        val virtualDisplay = virtualDisplay ?: return
+        val oldCodec = codec ?: return
+        val oldSurface = inputSurface ?: return
+
         val rotated = VideoFormat.forDisplay(
-            displayWidth = realWidth,
-            displayHeight = realHeight,
+            displayWidth = rawWidth,
+            displayHeight = rawHeight,
             maxLongEdge = maxLongEdge,
             frameRate = format.frameRate,
             bitRate = bitRateOverride,
@@ -286,7 +391,7 @@ class ScreenEncoder(
 
         Log.i(
             TAG,
-            "Rotation: rebuilding encoder ${currentFormat.width}x${currentFormat.height}" +
+            "Resize/rotation: rebuilding encoder ${currentFormat.width}x${currentFormat.height}" +
                 " -> ${rotated.width}x${rotated.height}",
         )
         runCatching {
@@ -306,12 +411,14 @@ class ScreenEncoder(
             codec = newCodec
             inputSurface = newSurface
             currentFormat = rotated
+            liveWidth = rotated.width
+            liveHeight = rotated.height
 
             virtualDisplay.resize(rotated.width, rotated.height, densityDpi)
             virtualDisplay.setSurface(newSurface)
             onDimensionsChanged?.invoke(rotated.width, rotated.height)
         }.onFailure { error ->
-            Log.e(TAG, "Rotation rebuild failed; restoring the old capture", error)
+            Log.e(TAG, "Resize rebuild failed; restoring the old capture", error)
             runCatching { virtualDisplay.setSurface(oldSurface) }
         }
     }
@@ -338,7 +445,7 @@ class ScreenEncoder(
         }.onFailure { Log.w(TAG, "Bitrate change failed", it) }
     }
 
-    private fun emit(buffer: ByteBuffer, info: MediaCodec.BufferInfo): EncodedFrame? {
+    private fun emit(buffer: ByteBuffer, info: MediaCodec.BufferInfo): EncodedFrame {
         val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
         val isKeyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
 
@@ -355,6 +462,9 @@ class ScreenEncoder(
     }
 
     private fun releaseResources() {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        projectionCallback?.let { cb -> runCatching { projection.unregisterCallback(cb) } }
+        projectionCallback = null
         runCatching { virtualDisplay?.release() }
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
@@ -367,12 +477,17 @@ class ScreenEncoder(
         handler = null
     }
 
-    override fun close() = releaseResources()
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        releaseResources()
+    }
 
     private companion object {
         const val TAG = "ScreenEncoder"
         const val MIME_H264 = MediaFormat.MIMETYPE_VIDEO_AVC
         const val VIRTUAL_DISPLAY_NAME = "RokuCast"
+        const val SHARED_BUFFER_CAPACITY = 32
+        const val MAX_CODEC_RECOVERIES = 3
 
         /** Resend the previous frame after this long with no screen change. */
         const val STATIC_FRAME_REPEAT_US = 100_000L
@@ -381,6 +496,7 @@ class ScreenEncoder(
 
 private fun Display.realSize(): Pair<Int, Int> {
     val point = android.graphics.Point()
+    @Suppress("DEPRECATION")
     getRealSize(point)
     return point.x to point.y
 }

@@ -5,7 +5,7 @@ plugins {
 }
 
 /** The one source of truth for the app version; release tags must match it. */
-val appVersionName = "1.0.2"
+val appVersionName = "1.0.3"
 
 android {
     namespace = "com.dhatech.roku.cast"
@@ -15,7 +15,7 @@ android {
         applicationId = "com.dhatech.roku.cast"
         minSdk = 33
         targetSdk = 37
-        versionCode = 3
+        versionCode = 4
         versionName = appVersionName
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")

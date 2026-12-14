@@ -144,6 +144,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onClearManualError = viewModel::clearManualError,
                         onToggleVideoCallMode = viewModel::toggleVideoCallMode,
+                        onToggleTvAudioOnlyMode = viewModel::toggleTvAudioOnlyMode,
+                        onToggleStreamPhoneAudio = viewModel::setStreamPhoneAudio,
+                        onToggleTvAudioOnly = viewModel::setTvAudioOnlyMode,
                         onToggleMixMic = viewModel::setMixMicrophoneInCalls,
                         onSelectMicDevice = viewModel::selectMicDevice,
                         onSelectOutputDevice = viewModel::selectOutputDevice,
@@ -245,12 +248,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestRuntimePermissions() {
-        val needed = buildList {
-            add(Manifest.permission.POST_NOTIFICATIONS)
-            add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            add(Manifest.permission.BLUETOOTH_SCAN)
-            add(Manifest.permission.RECORD_AUDIO)
+        val needed = listOf(
+            Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.NEARBY_WIFI_DEVICES,
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.RECORD_AUDIO,
+        )
+        val missing = needed.filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                it,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
         }
-        permissionLauncher.launch(needed.toTypedArray())
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
     }
 }

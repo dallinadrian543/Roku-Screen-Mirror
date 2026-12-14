@@ -21,6 +21,7 @@ class AlacAudioEncoder(
     private val preferredMicDevice: AudioDeviceInfo? = null,
     private val audioManager: AudioManager? = null,
     private val onMicSilencedChanged: ((Boolean) -> Unit)? = null,
+    private val gainProvider: () -> Float = { 1.0f },
 ) : AudioFrameSource {
 
     private val encoder = AlacEncoder()
@@ -84,7 +85,7 @@ class AlacAudioEncoder(
     }
 
     private fun readAndEncodeLoop(
-        audioRecord: AudioRecord,
+        initialRecord: AudioRecord,
         activeMixer: MicCaptureMixer?,
         onFrame: (EncodedAudioFrame) -> Boolean,
     ) {
@@ -92,14 +93,28 @@ class AlacAudioEncoder(
         val pcm = ByteArray(frameBytes)
         val frame = ByteArray(AlacEncoder.MAX_FRAME_BYTES)
         var samplesSubmitted = 0L
+        var activeRecord = initialRecord
+        var keepReading = true
 
-        while (isCapturing && fillPcmFrame(audioRecord, pcm, frameBytes)) {
-            activeMixer?.mixInto(pcm, audioManager)
-            val encoded = encoder.encode(frame, pcm)
-            val data = frame.copyOf(encoded)
-            val timestampUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE
-            samplesSubmitted += FRAME_SAMPLES
-            if (!onFrame(EncodedAudioFrame(data, timestampUs, false))) break
+        while (isCapturing && keepReading) {
+            val filled = fillPcmFrame(activeRecord, pcm, frameBytes)
+            if (!filled) {
+                val recovered = if (isCapturing) recoverAudioRecord(activeRecord) else null
+                if (recovered == null) {
+                    keepReading = false
+                } else {
+                    activeRecord = recovered
+                    record = recovered
+                }
+            } else {
+                PcmGain.applyInPlace(pcm, frameBytes, gainProvider())
+                activeMixer?.mixInto(pcm, audioManager)
+                val encoded = encoder.encode(frame, pcm)
+                val data = frame.copyOf(encoded)
+                val timestampUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE
+                samplesSubmitted += FRAME_SAMPLES
+                keepReading = onFrame(EncodedAudioFrame(data, timestampUs, false))
+            }
         }
     }
 
@@ -113,13 +128,13 @@ class AlacAudioEncoder(
                 .getOrElse { return false }
             when {
                 read < 0 -> {
-                    Log.w(TAG, "AudioRecord read returned error $read; stopping capture")
+                    Log.w(TAG, "AudioRecord read returned error $read")
                     return false
                 }
 
                 read == 0 -> {
                     if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                        Log.w(TAG, "AudioRecord stopped recording; ending audio capture")
+                        Log.w(TAG, "AudioRecord stopped recording")
                         return false
                     }
                     emptyReads++
@@ -137,6 +152,33 @@ class AlacAudioEncoder(
             }
         }
         return isCapturing && offset == frameBytes
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun recoverAudioRecord(failedRecord: AudioRecord): AudioRecord? {
+        runCatching { failedRecord.stop() }
+        runCatching { failedRecord.release() }
+        var recovered: AudioRecord? = null
+        var attempt = 1
+        while (attempt <= MAX_AUDIO_RECOVERIES && recovered == null && isCapturing) {
+            val slept = runCatching { Thread.sleep(RECOVERY_DELAY_MS) }.isSuccess
+            if (slept && isCapturing) {
+                val candidate = runCatching { createPlaybackRecord() }.getOrNull()
+                if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED &&
+                    runCatching { candidate.startRecording() }.isSuccess
+                ) {
+                    Log.i(TAG, "Recovered AudioPlaybackCapture after interruption (attempt $attempt)")
+                    recovered = candidate
+                } else {
+                    runCatching { candidate?.release() }
+                }
+            }
+            attempt++
+        }
+        if (recovered == null) {
+            Log.w(TAG, "Unable to recover AudioPlaybackCapture after $MAX_AUDIO_RECOVERIES attempts")
+        }
+        return recovered
     }
 
     private fun stopAndRelease() {
@@ -188,5 +230,7 @@ class AlacAudioEncoder(
         const val READER_JOIN_MS = 500L
         const val LOG_ZERO_READ_THRESHOLD = 50
         const val ZERO_READ_SLEEP_MS = 10L
+        const val MAX_AUDIO_RECOVERIES = 3
+        const val RECOVERY_DELAY_MS = 250L
     }
 }

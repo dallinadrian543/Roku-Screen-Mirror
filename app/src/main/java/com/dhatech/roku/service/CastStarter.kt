@@ -23,6 +23,7 @@ suspend fun startCast(
     videoOnly: Boolean = false,
 ) {
     val settings = (context.applicationContext as KiteApplication).settingsRepository.current()
+    val useMicrophone = !audioOnly && !videoOnly && settings.videoCallMode && settings.mixMicrophoneInCalls
     MirrorService.start(
         context = context,
         receiver = receiver,
@@ -33,5 +34,6 @@ suspend fun startCast(
         bitRate = settings.bitRateBps(),
         audioOnly = audioOnly,
         videoOnly = videoOnly,
+        useMicrophone = useMicrophone,
     )
 }

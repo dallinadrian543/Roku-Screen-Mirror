@@ -98,4 +98,10 @@
     <string name="action_choose_device">Gerät zum Übertragen wählen</string>
     <string name="choose_device_title">Gerät auswählen</string>
     <string name="choose_device_subtitle">Wähle das Roku- oder AirPlay-Gerät für die Übertragung aus:</string>
+    <string name="tv_audio_only_chip">Ton nur auf TV</string>
+    <string name="settings_section_phone_audio">Telefon- &amp; Medienaudio</string>
+    <string name="settings_stream_phone_audio">Gesamtes Telefon- &amp; Medienaudio übertragen</string>
+    <string name="settings_stream_phone_audio_summary">Sendet Musik, Videos, Spiele und App-Ton über AirPlay an den Fernseher</string>
+    <string name="settings_tv_audio_only">Nur über TV wiedergeben (Handy leise)</string>
+    <string name="settings_tv_audio_only_summary">Senkt die Lautstärke des Handy-Lautsprechers bei voller TV-Lautstärke</string>
 </resources>

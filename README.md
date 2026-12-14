@@ -15,7 +15,9 @@ Android AirPlay sender (`com.dhatech.roku.cast`). Mirrors your phone's screen â€
   - Active LAN `/24` subnet scan for networks that block multicast
   - uxplay-style BLE AirPlay beacon scanning and saved-endpoint fast probing
 - **Automatic AirPlay port selection**: probes candidate AirPlay ports (`7000`, `7100`, `5000`, `49152`, `7001`), automatically selects the active mirroring port, and supports auto-port detection (or manual `host:port`) when connecting directly by IP
-- **Screen + Audio casting**: long-press a receiver to choose screen with sound, screen without sound, or sound only
+- **Screen + all phone & media audio casting**: captures music, videos, games, and app audio over AirPlay; long-press a receiver to choose screen with sound, screen without sound, or sound only
+- **Play on TV only (quiet phone speaker)**: toggle **Play Audio on TV** from the main screen chip, Audio & Mic sheet, or Settings to quiet the phone's built-in speaker while keeping TV audio at full loudness (automatically restoring phone volume when casting stops or headphones/Bluetooth connect)
+- **Resilient background casting**: stays connected when switching apps or multitasking via a persistent single-session `VirtualDisplay`/encoder across auto-reconnects, low-latency `WifiLock` + `WakeLock`, automatic `AudioPlaybackCapture` recovery, and `stopWithTask="false"`
 - **Video call & audio routing controls**: low-latency streaming mode, microphone mixing, and output device selection
 - **One-time HAP/SRP pairing**: enter the PIN or password once and reconnect seamlessly
 - **Adjustable quality**: resolution presets up to 4K UHD, frame rate, and VBR/CBR/CQ bitrate controls up to 200 Mbps
@@ -23,8 +25,9 @@ Android AirPlay sender (`com.dhatech.roku.cast`). Mirrors your phone's screen â€
 
 ## Requirements
 
-- Android 10 or later (`minSdk 29`, `targetSdk 36`)
+- Android 13 or later (`minSdk 33`, `targetSdk 37`)
 - A physical Android device and an AirPlay / Roku receiver (with **Apple AirPlay and HomeKit** enabled in Roku Settings) on the same Wi-Fi network
+- Current testing build: `1.0.3-testing` (`versionCode 4`)
 
 ## Building
 

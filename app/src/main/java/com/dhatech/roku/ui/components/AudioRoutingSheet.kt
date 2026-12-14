@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -37,6 +38,8 @@ import com.dhatech.roku.cast.R
 import com.dhatech.roku.settings.MirrorSettings
 
 data class AudioRoutingActions(
+    val onToggleStreamPhoneAudio: (Boolean) -> Unit,
+    val onToggleTvAudioOnly: (Boolean) -> Unit,
     val onSelectOutputDevice: (Int) -> Unit,
     val onSelectMicDevice: (Int) -> Unit,
     val onToggleMixMic: (Boolean) -> Unit,
@@ -45,12 +48,15 @@ data class AudioRoutingActions(
     val onDismiss: () -> Unit,
 )
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioRoutingSheet(
     audioRoutingState: AudioRoutingState,
     selectedMicId: Int,
     selectedOutputId: Int,
+    streamPhoneAudio: Boolean,
+    tvAudioOnlyMode: Boolean,
     mixMicInCalls: Boolean,
     actions: AudioRoutingActions,
 ) {
@@ -86,27 +92,29 @@ fun AudioRoutingSheet(
 
             HorizontalDivider()
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.audio_routing_mix_mic),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = stringResource(R.string.audio_routing_mix_mic_summary),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = mixMicInCalls,
-                    onCheckedChange = actions.onToggleMixMic,
-                    modifier = Modifier.testTag("mix_mic_switch"),
-                )
-            }
+            AudioToggleRow(
+                title = stringResource(R.string.settings_stream_phone_audio),
+                summary = stringResource(R.string.settings_stream_phone_audio_summary),
+                checked = streamPhoneAudio,
+                testTag = "stream_phone_audio_sheet_switch",
+                onCheckedChange = actions.onToggleStreamPhoneAudio,
+            )
+
+            AudioToggleRow(
+                title = stringResource(R.string.settings_tv_audio_only),
+                summary = stringResource(R.string.settings_tv_audio_only_summary),
+                checked = tvAudioOnlyMode,
+                testTag = "tv_audio_only_sheet_switch",
+                onCheckedChange = actions.onToggleTvAudioOnly,
+            )
+
+            AudioToggleRow(
+                title = stringResource(R.string.audio_routing_mix_mic),
+                summary = stringResource(R.string.audio_routing_mix_mic_summary),
+                checked = mixMicInCalls,
+                testTag = "mix_mic_switch",
+                onCheckedChange = actions.onToggleMixMic,
+            )
 
             HorizontalDivider()
 
@@ -204,5 +212,38 @@ private fun DeviceRadioRow(label: String, selected: Boolean, onClick: () -> Unit
     ) {
         RadioButton(selected = selected, onClick = null)
         Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun AudioToggleRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag),
+        )
     }
 }

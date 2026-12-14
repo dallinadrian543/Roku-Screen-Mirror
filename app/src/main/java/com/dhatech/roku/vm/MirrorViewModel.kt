@@ -151,6 +151,34 @@ class MirrorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleTvAudioOnlyMode() {
+        viewModelScope.launch {
+            val next = !settings.value.tvAudioOnlyMode
+            if (next && !settings.value.streamPhoneAudio) {
+                app.settingsRepository.setStreamPhoneAudio(true)
+            }
+            app.settingsRepository.setTvAudioOnlyMode(next)
+        }
+    }
+
+    fun setTvAudioOnlyMode(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled && !settings.value.streamPhoneAudio) {
+                app.settingsRepository.setStreamPhoneAudio(true)
+            }
+            app.settingsRepository.setTvAudioOnlyMode(enabled)
+        }
+    }
+
+    fun setStreamPhoneAudio(enabled: Boolean) {
+        viewModelScope.launch {
+            app.settingsRepository.setStreamPhoneAudio(enabled)
+            if (!enabled && settings.value.tvAudioOnlyMode) {
+                app.settingsRepository.setTvAudioOnlyMode(false)
+            }
+        }
+    }
+
     fun selectMicDevice(deviceId: Int) {
         viewModelScope.launch {
             app.settingsRepository.setPreferredMicDeviceId(deviceId)

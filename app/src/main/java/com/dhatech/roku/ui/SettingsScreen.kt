@@ -66,6 +66,8 @@ data class SettingsActions(
     val onSetAutoReconnect: (Boolean) -> Unit,
     val onSetDrmCompatibilityMode: (Boolean) -> Unit,
     val onSetVideoCallMode: (Boolean) -> Unit,
+    val onSetStreamPhoneAudio: (Boolean) -> Unit,
+    val onSetTvAudioOnlyMode: (Boolean) -> Unit,
     val onSetMixMicrophoneInCalls: (Boolean) -> Unit,
     val onSelectMicDevice: (Int) -> Unit,
     val onSelectOutputDevice: (Int) -> Unit,
@@ -184,6 +186,23 @@ fun SettingsScreen(
                         checked = settings.autoReconnect,
                         testTag = "auto_reconnect_switch",
                         onCheckedChange = actions.onSetAutoReconnect,
+                    )
+                }
+
+                SettingsSection(title = stringResource(R.string.settings_section_phone_audio)) {
+                    SwitchSettingsRow(
+                        title = stringResource(R.string.settings_stream_phone_audio),
+                        supporting = stringResource(R.string.settings_stream_phone_audio_summary),
+                        checked = settings.streamPhoneAudio,
+                        testTag = "stream_phone_audio_switch",
+                        onCheckedChange = actions.onSetStreamPhoneAudio,
+                    )
+                    SwitchSettingsRow(
+                        title = stringResource(R.string.settings_tv_audio_only),
+                        supporting = stringResource(R.string.settings_tv_audio_only_summary),
+                        checked = settings.tvAudioOnlyMode,
+                        testTag = "tv_audio_only_switch",
+                        onCheckedChange = actions.onSetTvAudioOnlyMode,
                     )
                 }
 

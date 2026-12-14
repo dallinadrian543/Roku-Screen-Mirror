@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.VideoCall
 import androidx.compose.material.icons.outlined.WifiFind
 import androidx.compose.material3.AlertDialog
@@ -90,6 +91,9 @@ data class DiscoveryActions(
     val onConnectManualIp: (host: String, port: Int?, onDone: () -> Unit) -> Unit,
     val onClearManualError: () -> Unit,
     val onToggleVideoCallMode: () -> Unit,
+    val onToggleTvAudioOnlyMode: () -> Unit,
+    val onToggleStreamPhoneAudio: (Boolean) -> Unit,
+    val onToggleTvAudioOnly: (Boolean) -> Unit,
     val onToggleMixMic: (Boolean) -> Unit,
     val onSelectMicDevice: (Int) -> Unit,
     val onSelectOutputDevice: (Int) -> Unit,
@@ -232,8 +236,10 @@ fun DiscoveryScreen(state: DiscoveryScreenState, actions: DiscoveryActions) {
 
                 item {
                     QuickControlsRow(
+                        tvAudioOnlyMode = state.settings.tvAudioOnlyMode,
                         videoCallMode = state.settings.videoCallMode,
                         activeOutputName = state.audioRoutingState.activeCommunicationDeviceName,
+                        onToggleTvAudioOnlyMode = actions.onToggleTvAudioOnlyMode,
                         onToggleVideoCallMode = actions.onToggleVideoCallMode,
                         onOpenAudioRouting = { showAudioSheet = true },
                     )
@@ -304,8 +310,12 @@ fun DiscoveryScreen(state: DiscoveryScreenState, actions: DiscoveryActions) {
             audioRoutingState = state.audioRoutingState,
             selectedMicId = state.settings.preferredMicDeviceId,
             selectedOutputId = state.settings.preferredOutputDeviceId,
+            streamPhoneAudio = state.settings.streamPhoneAudio,
+            tvAudioOnlyMode = state.settings.tvAudioOnlyMode,
             mixMicInCalls = state.settings.mixMicrophoneInCalls,
             actions = AudioRoutingActions(
+                onToggleStreamPhoneAudio = actions.onToggleStreamPhoneAudio,
+                onToggleTvAudioOnly = actions.onToggleTvAudioOnly,
                 onSelectOutputDevice = actions.onSelectOutputDevice,
                 onSelectMicDevice = actions.onSelectMicDevice,
                 onToggleMixMic = actions.onToggleMixMic,
@@ -319,8 +329,10 @@ fun DiscoveryScreen(state: DiscoveryScreenState, actions: DiscoveryActions) {
 
 @Composable
 private fun QuickControlsRow(
+    tvAudioOnlyMode: Boolean,
     videoCallMode: Boolean,
     activeOutputName: String?,
+    onToggleTvAudioOnlyMode: () -> Unit,
     onToggleVideoCallMode: () -> Unit,
     onOpenAudioRouting: () -> Unit,
 ) {
@@ -330,6 +342,19 @@ private fun QuickControlsRow(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
     ) {
+        FilterChip(
+            selected = tvAudioOnlyMode,
+            onClick = onToggleTvAudioOnlyMode,
+            label = { Text(stringResource(R.string.tv_audio_only_chip)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Tv,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            modifier = Modifier.testTag("tv_audio_only_chip"),
+        )
         FilterChip(
             selected = videoCallMode,
             onClick = onToggleVideoCallMode,

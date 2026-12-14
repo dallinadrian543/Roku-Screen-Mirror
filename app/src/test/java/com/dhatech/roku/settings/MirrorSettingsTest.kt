@@ -55,6 +55,8 @@ class MirrorSettingsTest {
         assertTrue(defaults.lowLatencyMode)
         assertTrue(defaults.autoReconnect)
         assertTrue(defaults.drmCompatibilityMode)
+        assertTrue(defaults.streamPhoneAudio)
+        assertEquals(false, defaults.tvAudioOnlyMode)
         assertEquals(BitrateMode.AUTO_ADAPTIVE, BitrateControlMode.AUTO.toCaptureMode())
         assertEquals(BitrateMode.VBR, BitrateControlMode.VBR.toCaptureMode())
         assertEquals(BitrateMode.CBR, BitrateControlMode.CBR.toCaptureMode())

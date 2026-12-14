@@ -11,11 +11,13 @@ import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
@@ -40,6 +42,7 @@ import com.dhatech.roku.airplay.session.PasswordRequiredException
 import com.dhatech.roku.airplay.session.RaopAudioStream
 import com.dhatech.roku.airplay.session.RaopSession
 import com.dhatech.roku.airplay.session.SessionState
+import com.dhatech.roku.audio.PhoneSpeakerAttenuator
 import com.dhatech.roku.capture.AlacAudioEncoder
 import com.dhatech.roku.capture.AudioFrameSource
 import com.dhatech.roku.capture.AudioPcmSource
@@ -69,7 +72,11 @@ class MirrorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sessionJob: Job? = null
     private var metricJob: Job? = null
+    private var settingsObserverJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private val speakerAttenuator by lazy { PhoneSpeakerAttenuator(this) }
 
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -79,6 +86,12 @@ class MirrorService : Service() {
 
     @Volatile
     private var manualStopRequested: Boolean = false
+
+    @Volatile
+    private var encoderFatalError: Throwable? = null
+
+    @Volatile
+    private var activeStreamingScope: CoroutineScope? = null
 
     private var encoder: ScreenEncoder? = null
     private var audioEncoder: AudioFrameSource? = null
@@ -126,17 +139,37 @@ class MirrorService : Service() {
             return
         }
 
+        if (sessionJob?.isActive == true) {
+            sessionJob?.cancel()
+            cleanupAll()
+        }
+
         val target = receiver.toReceiver()
         val audioOnly = intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false)
         val videoOnly = intent.getBooleanExtra(EXTRA_VIDEO_ONLY, false)
+        val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
         MirrorController.recordTarget(CastTarget(target, audioOnly = audioOnly, videoOnly = videoOnly))
         MirrorController.publishMicSilenced(false)
         manualStopRequested = false
         projectionRevoked = false
+        encoderFatalError = null
 
-        val serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-            if (hasAudioPermission()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(target.name), serviceTypes)
+        val micType = if (useMicrophone && hasAudioPermission()) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else {
+            0
+        }
+        val serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or micType
+        val foregroundStarted = runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(target.name), serviceTypes)
+        }.onFailure { err ->
+            Log.e(TAG, "Unable to promote service to foreground", err)
+            MirrorController.publish(
+                SessionState.Failed(target, getString(R.string.error_projection_grant_invalid), err),
+            )
+            stopSelf()
+        }.isSuccess
+        if (!foregroundStarted) return
 
         val manager = getSystemService(MediaProjectionManager::class.java)
         val mediaProjection = manager.getMediaProjection(resultCode, resultData)
@@ -150,11 +183,13 @@ class MirrorService : Service() {
         }
         registerProjectionCallback(mediaProjection)
         projection = mediaProjection
-        acquireWakeLock()
+        acquireLocks()
         startMetricNotificationObserver(target.name)
+        startSettingsObserver(videoOnly)
 
         sessionJob = scope.launch {
             val settings = (application as KiteApplication).settingsRepository.current()
+            speakerAttenuator.setEnabled(!videoOnly && settings.streamPhoneAudio && settings.tvAudioOnlyMode)
             if (settings.videoCallMode && settings.preferredOutputDeviceId != MirrorSettings.DEVICE_SYSTEM_DEFAULT) {
                 (application as KiteApplication).audioRouting.applyOutputDevice(settings.preferredOutputDeviceId)
             }
@@ -210,11 +245,25 @@ class MirrorService : Service() {
         val cb = object : MediaProjection.Callback() {
             override fun onStop() {
                 projectionRevoked = true
+                activeStreamingScope?.cancel()
             }
         }
         projectionCallback = cb
         runCatching {
             mediaProjection.registerCallback(cb, Handler(Looper.getMainLooper()))
+        }
+    }
+
+    private fun startSettingsObserver(videoOnly: Boolean) {
+        settingsObserverJob?.cancel()
+        if (videoOnly) {
+            speakerAttenuator.restore()
+            return
+        }
+        settingsObserverJob = scope.launch {
+            (application as KiteApplication).settingsRepository.settings.collect { latest ->
+                speakerAttenuator.setEnabled(latest.streamPhoneAudio && latest.tvAudioOnlyMode)
+            }
         }
     }
 
@@ -266,7 +315,10 @@ class MirrorService : Service() {
             recordSuccessfulEndpoint(receiver)
             MirrorController.publish(SessionState.StreamingAudio(receiver))
 
-            val alac = AlacAudioEncoder(projection = mediaProjection)
+            val alac = AlacAudioEncoder(
+                projection = mediaProjection,
+                gainProvider = { speakerAttenuator.currentCompensationGain() },
+            )
             audioEncoder = alac
             audioJob = scope.launch {
                 try {
@@ -317,6 +369,7 @@ class MirrorService : Service() {
             val pcm = AudioPcmSource(
                 projection = mediaProjection,
                 chunkBytes = RaopAudioStream.FRAME_BYTES,
+                gainProvider = { speakerAttenuator.currentCompensationGain() },
             )
             pcmSource = pcm
             audioJob = scope.launch {
@@ -345,7 +398,7 @@ class MirrorService : Service() {
         }
     }
 
-    @Suppress("LongParameterList", "LongMethod")
+    @Suppress("CyclomaticComplexMethod", "LongParameterList", "LongMethod")
     private suspend fun runSessionWithReconnect(
         receiver: AirPlayReceiver,
         mediaProjection: MediaProjection,
@@ -356,46 +409,73 @@ class MirrorService : Service() {
         videoOnly: Boolean,
         skipVideo: Boolean,
     ) {
+        val initialFormat = buildVideoFormat(
+            maxLongEdge = maxLongEdge,
+            frameRate = frameRate,
+            bitRateOverride = bitRateOverride,
+            settings = settings,
+        )
+        val screenEncoder = if (skipVideo) {
+            null
+        } else {
+            createPersistentScreenEncoder(
+                mediaProjection = mediaProjection,
+                format = initialFormat,
+                maxLongEdge = maxLongEdge,
+                bitRateOverride = bitRateOverride,
+            )
+        }
+        encoder = screenEncoder
+
         var attempt = 0
         try {
-            while (scope.isActive && !manualStopRequested) {
+            val encoderStarted = screenEncoder == null || runCatching { screenEncoder.start() }.onFailure { err ->
+                publishGuidanceFailure(receiver, err as? Exception ?: IllegalStateException(err))
+            }.isSuccess
+            var keepRunning = encoderStarted
+
+            while (keepRunning && shouldKeepCasting()) {
+                val attemptStartedMs = SystemClock.elapsedRealtime()
                 try {
                     runSingleMirrorSession(
                         receiver = receiver,
                         mediaProjection = mediaProjection,
-                        maxLongEdge = maxLongEdge,
-                        frameRate = frameRate,
-                        bitRateOverride = bitRateOverride,
+                        initialFormat = initialFormat,
+                        screenEncoder = screenEncoder,
                         settings = settings,
                         videoOnly = videoOnly,
                         skipVideo = skipVideo,
                     )
-                    return
+                    keepRunning = false
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (SystemClock.elapsedRealtime() - attemptStartedMs >= STABLE_SESSION_RESET_MS) {
+                        attempt = 0
+                    }
                     val advice = ErrorGuidance.analyze(e)
                     val canRetry = settings.autoReconnect &&
-                        !manualStopRequested &&
-                        !projectionRevoked &&
+                        shouldKeepCasting() &&
+                        encoderFatalError == null &&
                         advice.isTransient &&
                         attempt < MAX_RECONNECT_ATTEMPTS
                     if (!canRetry) {
                         publishGuidanceFailure(receiver, e)
-                        return
+                        keepRunning = false
+                    } else {
+                        attempt++
+                        cleanupAttemptResourcesOnly()
+                        Log.w(TAG, "Transient failure (${advice.title}); reconnect $attempt/$MAX_RECONNECT_ATTEMPTS", e)
+                        MirrorController.publish(
+                            SessionState.Reconnecting(
+                                receiver = receiver,
+                                attempt = attempt,
+                                maxAttempts = MAX_RECONNECT_ATTEMPTS,
+                                reason = advice.title,
+                            ),
+                        )
+                        delay(RECONNECT_BASE_DELAY_MS * attempt)
                     }
-                    attempt++
-                    cleanupAttemptResourcesOnly()
-                    Log.w(TAG, "Transient failure (${advice.title}); reconnect $attempt/$MAX_RECONNECT_ATTEMPTS", e)
-                    MirrorController.publish(
-                        SessionState.Reconnecting(
-                            receiver = receiver,
-                            attempt = attempt,
-                            maxAttempts = MAX_RECONNECT_ATTEMPTS,
-                            reason = advice.title,
-                        ),
-                    )
-                    delay(RECONNECT_BASE_DELAY_MS * attempt)
                 }
             }
         } finally {
@@ -403,20 +483,16 @@ class MirrorService : Service() {
         }
     }
 
-    // Propagates lost-connection and cancellation errors back to runSessionWithReconnect.
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "ThrowsCount")
-    private suspend fun runSingleMirrorSession(
-        receiver: AirPlayReceiver,
-        mediaProjection: MediaProjection,
+    private fun shouldKeepCasting(): Boolean = scope.isActive && !manualStopRequested && !projectionRevoked
+
+    private fun buildVideoFormat(
         maxLongEdge: Int,
         frameRate: Int,
         bitRateOverride: Int?,
         settings: MirrorSettings,
-        videoOnly: Boolean,
-        skipVideo: Boolean,
-    ) {
+    ): VideoFormat {
         val metrics = currentDisplayMetrics()
-        val format = VideoFormat.forDisplay(
+        return VideoFormat.forDisplay(
             displayWidth = metrics.widthPixels,
             displayHeight = metrics.heightPixels,
             maxLongEdge = maxLongEdge,
@@ -428,11 +504,56 @@ class MirrorService : Service() {
             lowLatency = settings.lowLatencyMode,
             drmCompatibilityMode = settings.drmCompatibilityMode,
         )
+    }
+
+    private fun createPersistentScreenEncoder(
+        mediaProjection: MediaProjection,
+        format: VideoFormat,
+        maxLongEdge: Int,
+        bitRateOverride: Int?,
+    ): ScreenEncoder {
+        liveWidth = format.width
+        liveHeight = format.height
+        return ScreenEncoder(
+            context = this,
+            projection = mediaProjection,
+            format = format,
+            maxLongEdge = maxLongEdge,
+            bitRateOverride = bitRateOverride,
+        ).apply {
+            onDimensionsChanged = { width, height ->
+                this@MirrorService.liveWidth = width
+                this@MirrorService.liveHeight = height
+            }
+            onProjectionStopped = {
+                projectionRevoked = true
+                activeStreamingScope?.cancel()
+            }
+            onFatalError = { err ->
+                encoderFatalError = err
+                activeStreamingScope?.cancel()
+            }
+        }
+    }
+
+    // Propagates lost-connection and cancellation errors back to runSessionWithReconnect.
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "ThrowsCount")
+    private suspend fun runSingleMirrorSession(
+        receiver: AirPlayReceiver,
+        mediaProjection: MediaProjection,
+        initialFormat: VideoFormat,
+        screenEncoder: ScreenEncoder?,
+        settings: MirrorSettings,
+        videoOnly: Boolean,
+        skipVideo: Boolean,
+    ) {
+        val encodeWidth = liveWidth.takeIf { it > 0 } ?: initialFormat.width
+        val encodeHeight = liveHeight.takeIf { it > 0 } ?: initialFormat.height
         Log.i(
             TAG,
-            "Encoding ${format.width}x${format.height}@${format.frameRate} " +
-                "mode=${format.bitrateMode} ll=${format.lowLatency} " +
-                "at ${format.bitRate / 1_000_000.0} Mbps",
+            "Encoding ${encodeWidth}x$encodeHeight@${initialFormat.frameRate} " +
+                "mode=${initialFormat.bitrateMode} ll=${initialFormat.lowLatency} " +
+                "at ${initialFormat.bitRate / 1_000_000.0} Mbps",
         )
 
         val app = application as KiteApplication
@@ -451,6 +572,7 @@ class MirrorService : Service() {
 
         var connectionLostError: Throwable? = null
         val streamingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        activeStreamingScope = streamingScope
         mirrorSession.onConnectionLost = { error ->
             connectionLostError = error
             streamingScope.cancel()
@@ -468,35 +590,15 @@ class MirrorService : Service() {
         var statsJob: Job? = null
         try {
             val stream = mirrorSession.connect(
-                width = format.width,
-                height = format.height,
-                frameRate = format.frameRate,
+                width = encodeWidth,
+                height = encodeHeight,
+                frameRate = initialFormat.frameRate,
                 pinProvider = { MirrorController.requestPin(receiver) },
                 passwordProvider = { MirrorController.requestPassword(receiver) },
                 videoEnabled = !skipVideo,
                 lowLatencyMode = settings.lowLatencyMode,
             )
             recordSuccessfulEndpoint(receiver)
-
-            val screenEncoder = if (skipVideo) {
-                null
-            } else {
-                ScreenEncoder(
-                    context = this,
-                    projection = mediaProjection,
-                    format = format,
-                    maxLongEdge = maxLongEdge,
-                    bitRateOverride = bitRateOverride,
-                ).also { enc ->
-                    liveWidth = format.width
-                    liveHeight = format.height
-                    enc.onDimensionsChanged = { width, height ->
-                        liveWidth = width
-                        liveHeight = height
-                    }
-                }
-            }
-            encoder = screenEncoder
 
             audioEncoder = buildAudioEncoder(
                 mediaProjection = mediaProjection,
@@ -520,36 +622,24 @@ class MirrorService : Service() {
                 mirrorSession = mirrorSession,
                 stream = stream,
                 screenEncoder = screenEncoder,
-                targetBitRate = format.bitRate,
+                targetBitRate = initialFormat.bitRate,
                 adaptiveEnabled = settings.bitrateMode == BitrateControlMode.AUTO,
             )
 
             if (screenEncoder != null && stream != null) {
-                var sentConfig = false
-                screenEncoder.frames()
-                    .buffer(
-                        FRAME_BUFFER,
-                        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
-                    )
-                    .collect { frame ->
-                        if (frame.isCodecConfig) {
-                            val sets = NaluRepacker.parseParameterSets(frame.data) ?: return@collect
-                            stream.sendCodecConfig(sets, liveWidth, liveHeight, frame.presentationTimeUs)
-                            sentConfig = true
-                            return@collect
-                        }
-                        if (!sentConfig) return@collect
-                        stream.sendVideoFrame(frame.data, frame.presentationTimeUs)
-                    }
+                streamVideoFromPersistentEncoder(screenEncoder, stream)
             } else {
                 streamingScope.launch { delay(Long.MAX_VALUE) }.join()
             }
+            encoderFatalError?.let { throw it }
             connectionLostError?.let { throw it }
         } catch (e: CancellationException) {
+            encoderFatalError?.let { throw it }
             val lost = connectionLostError
             if (lost != null) throw lost
             throw e
         } finally {
+            activeStreamingScope = null
             statsJob?.cancel()
             audioJob?.cancel()
             stateRelayJob.cancel()
@@ -558,13 +648,40 @@ class MirrorService : Service() {
         }
     }
 
+    private suspend fun streamVideoFromPersistentEncoder(screenEncoder: ScreenEncoder, stream: MirrorStream) {
+        var sentConfig = false
+        screenEncoder.latestCodecConfig?.let { cached ->
+            val sets = NaluRepacker.parseParameterSets(cached.data)
+            if (sets != null) {
+                stream.sendCodecConfig(sets, liveWidth, liveHeight, cached.presentationTimeUs)
+                sentConfig = true
+            }
+        }
+        screenEncoder.requestKeyFrame()
+        screenEncoder.encodedFrames
+            .buffer(
+                FRAME_BUFFER,
+                onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+            )
+            .collect { frame ->
+                if (frame.isCodecConfig) {
+                    val sets = NaluRepacker.parseParameterSets(frame.data) ?: return@collect
+                    stream.sendCodecConfig(sets, liveWidth, liveHeight, frame.presentationTimeUs)
+                    sentConfig = true
+                    return@collect
+                }
+                if (!sentConfig) return@collect
+                stream.sendVideoFrame(frame.data, frame.presentationTimeUs)
+            }
+    }
+
     private fun buildAudioEncoder(
         mediaProjection: MediaProjection,
         mirrorSession: MirrorSession,
         settings: MirrorSettings,
         videoOnly: Boolean,
     ): AudioFrameSource? {
-        if (videoOnly) return null
+        if (videoOnly || !settings.streamPhoneAudio) return null
         if (!hasAudioPermission()) {
             Log.w(TAG, "RECORD_AUDIO not granted; casting video without sound")
             return null
@@ -584,6 +701,7 @@ class MirrorService : Service() {
             preferredMicDevice = preferredMic,
             audioManager = audioManager,
             onMicSilencedChanged = { silenced -> MirrorController.publishMicSilenced(silenced) },
+            gainProvider = { speakerAttenuator.currentCompensationGain() },
         )
     }
 
@@ -599,8 +717,14 @@ class MirrorService : Service() {
         var currentBitRate = targetBitRate
         var lastSlowWrites = 0L
         var stableTicks = 0
+        var lockRefreshTicks = 0
         while (isActive) {
             delay(STATS_INTERVAL_MS)
+            lockRefreshTicks++
+            if (lockRefreshTicks >= WAKELOCK_RENEW_TICKS) {
+                lockRefreshTicks = 0
+                runCatching { wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS) }
+            }
             mirrorSession.refreshStatistics()
             if (!adaptiveEnabled || stream == null || screenEncoder == null) continue
             val stats = stream.statistics
@@ -681,12 +805,10 @@ class MirrorService : Service() {
     }
 
     private fun cleanupAttemptResourcesOnly() {
-        runCatching { encoder?.close() }
         runCatching { audioEncoder?.close() }
         runCatching { session?.close() }
         runCatching { raopSession?.close() }
         runCatching { airPlay2Session?.close() }
-        encoder = null
         audioEncoder = null
         session = null
         raopSession = null
@@ -695,18 +817,28 @@ class MirrorService : Service() {
 
     private fun cleanupAllAndStop() {
         cleanupAll()
+        val current = MirrorController.state.value
+        if (current !is SessionState.Idle && current !is SessionState.Failed) {
+            MirrorController.publishMicSilenced(false)
+            MirrorController.publish(SessionState.Idle)
+        }
         stopSelf()
     }
 
     private fun cleanupAll() {
         metricJob?.cancel()
         metricJob = null
+        settingsObserverJob?.cancel()
+        settingsObserverJob = null
         cleanupAttemptResourcesOnly()
+        runCatching { encoder?.close() }
+        encoder = null
         projectionCallback?.let { cb -> runCatching { projection?.unregisterCallback(cb) } }
         projectionCallback = null
         runCatching { projection?.stop() }
         projection = null
-        releaseWakeLock()
+        releaseLocks()
+        runCatching { speakerAttenuator.restore() }
         runCatching { (application as KiteApplication).audioRouting.restoreDefaultRouting() }
         runCatching {
             getSystemService(android.net.ConnectivityManager::class.java)
@@ -714,17 +846,26 @@ class MirrorService : Service() {
         }
     }
 
-    private fun acquireWakeLock() {
+    private fun acquireLocks() {
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
             setReferenceCounted(false)
             acquire(WAKE_LOCK_TIMEOUT_MS)
         }
+        val wifi = getSystemService(WifiManager::class.java)
+        wifiLock = runCatching {
+            wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WIFI_LOCK_TAG)
+        }.getOrNull()?.apply {
+            setReferenceCounted(false)
+            runCatching { acquire() }
+        }
     }
 
-    private fun releaseWakeLock() {
+    private fun releaseLocks() {
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         wakeLock = null
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        wifiLock = null
     }
 
     private fun metricsText(state: SessionState): String? = when (state) {
@@ -756,7 +897,9 @@ class MirrorService : Service() {
         val contentIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            ),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val stopIntent = PendingIntent.getService(
@@ -809,6 +952,11 @@ class MirrorService : Service() {
 
     private fun Intent.bitRateOverride(): Int? = getIntExtra(EXTRA_BIT_RATE, 0).takeIf { it > 0 }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep foreground casting alive when the user switches away or swipes Recents.
+        Log.d(TAG, "Task removed while service active; continuing foreground cast")
+    }
+
     override fun onDestroy() {
         cleanupAll()
         scope.cancel()
@@ -820,13 +968,16 @@ class MirrorService : Service() {
         private const val TAG = "MirrorService"
         private const val NOTIFICATION_ID = 1001
         private const val WAKE_LOCK_TAG = "roku:mirroring"
+        private const val WIFI_LOCK_TAG = "roku:wifi_low_latency"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
+        private const val WAKELOCK_RENEW_TICKS = 60
         private const val STATS_INTERVAL_MS = 1_000L
         private const val FRAME_BUFFER = 8
         private const val DEFAULT_MAX_LONG_EDGE = 1920
         private const val DEFAULT_FRAME_RATE = 30
-        private const val MAX_RECONNECT_ATTEMPTS = 3
+        private const val MAX_RECONNECT_ATTEMPTS = 5
         private const val RECONNECT_BASE_DELAY_MS = 1_500L
+        private const val STABLE_SESSION_RESET_MS = 15_000L
         private const val CONGESTION_WRITE_MS = 45L
         private const val ABR_RECOVERY_TICKS = 5
 
@@ -841,6 +992,7 @@ class MirrorService : Service() {
         private const val EXTRA_BIT_RATE = "bitRate"
         private const val EXTRA_AUDIO_ONLY = "audioOnly"
         private const val EXTRA_VIDEO_ONLY = "videoOnly"
+        private const val EXTRA_USE_MICROPHONE = "useMicrophone"
 
         @Suppress("LongParameterList")
         fun start(
@@ -853,6 +1005,7 @@ class MirrorService : Service() {
             bitRate: Int = 0,
             audioOnly: Boolean = false,
             videoOnly: Boolean = false,
+            useMicrophone: Boolean = false,
         ) {
             val intent = Intent(context, MirrorService::class.java).apply {
                 action = ACTION_START
@@ -864,6 +1017,7 @@ class MirrorService : Service() {
                 putExtra(EXTRA_BIT_RATE, bitRate)
                 putExtra(EXTRA_AUDIO_ONLY, audioOnly)
                 putExtra(EXTRA_VIDEO_ONLY, videoOnly)
+                putExtra(EXTRA_USE_MICROPHONE, useMicrophone)
             }
             context.startForegroundService(intent)
         }

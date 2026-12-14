@@ -98,4 +98,10 @@
     <string name="action_choose_device">選擇要投放的裝置</string>
     <string name="choose_device_title">選擇裝置</string>
     <string name="choose_device_subtitle">請選擇要投放的 Roku 或 AirPlay 裝置：</string>
+    <string name="tv_audio_only_chip">僅電視播放聲音</string>
+    <string name="settings_section_phone_audio">手機與媒體音訊</string>
+    <string name="settings_stream_phone_audio">傳輸所有手機與媒體音訊</string>
+    <string name="settings_stream_phone_audio_summary">透過 AirPlay 將音樂、影片、遊戲與應用程式聲音傳送至電視</string>
+    <string name="settings_tv_audio_only">僅在電視播放（調低手機喇叭音量）</string>
+    <string name="settings_tv_audio_only_summary">降低手機喇叭音量，同時維持電視端完整音量播放</string>
 </resources>

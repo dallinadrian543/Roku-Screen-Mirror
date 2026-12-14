@@ -70,6 +70,8 @@ data class MirrorSettings(
     val drmCompatibilityMode: Boolean = true,
     val videoCallMode: Boolean = false,
     val mixMicrophoneInCalls: Boolean = false,
+    val streamPhoneAudio: Boolean = true,
+    val tvAudioOnlyMode: Boolean = false,
     val preferredMicDeviceId: Int = DEVICE_SYSTEM_DEFAULT,
     val preferredOutputDeviceId: Int = DEVICE_SYSTEM_DEFAULT,
     val themeMode: ThemeMode = ThemeMode.DARK,

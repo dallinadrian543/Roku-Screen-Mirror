@@ -110,4 +110,10 @@
     <string name="action_choose_device">选择要投屏的设备</string>
     <string name="choose_device_title">选择设备</string>
     <string name="choose_device_subtitle">请选择要投屏的 Roku 或 AirPlay 设备：</string>
+    <string name="tv_audio_only_chip">仅电视播放声音</string>
+    <string name="settings_section_phone_audio">手机与媒体音频</string>
+    <string name="settings_stream_phone_audio">传输所有手机和媒体音频</string>
+    <string name="settings_stream_phone_audio_summary">通过 AirPlay 将音乐、视频、游戏和应用声音传输到电视</string>
+    <string name="settings_tv_audio_only">仅在电视播放（降低手机扬声器音量）</string>
+    <string name="settings_tv_audio_only_summary">降低手机扬声器音量，同时保持电视端高音量播放</string>
 </resources>

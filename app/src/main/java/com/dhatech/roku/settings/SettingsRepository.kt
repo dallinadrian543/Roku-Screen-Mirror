@@ -33,6 +33,8 @@ class SettingsRepository(private val context: Context) {
             drmCompatibilityMode = prefs[KEY_DRM_COMPAT] ?: true,
             videoCallMode = prefs[KEY_VIDEO_CALL_MODE] ?: false,
             mixMicrophoneInCalls = prefs[KEY_MIX_MIC] ?: false,
+            streamPhoneAudio = prefs[KEY_STREAM_PHONE_AUDIO] ?: true,
+            tvAudioOnlyMode = prefs[KEY_TV_AUDIO_ONLY_MODE] ?: false,
             preferredMicDeviceId = prefs[KEY_MIC_DEVICE_ID] ?: MirrorSettings.DEVICE_SYSTEM_DEFAULT,
             preferredOutputDeviceId = prefs[KEY_OUTPUT_DEVICE_ID] ?: MirrorSettings.DEVICE_SYSTEM_DEFAULT,
             themeMode = prefs[KEY_THEME_MODE].toThemeMode(),
@@ -63,6 +65,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setVideoCallMode(enabled: Boolean) = edit { it[KEY_VIDEO_CALL_MODE] = enabled }
 
     suspend fun setMixMicrophoneInCalls(enabled: Boolean) = edit { it[KEY_MIX_MIC] = enabled }
+
+    suspend fun setStreamPhoneAudio(enabled: Boolean) = edit { it[KEY_STREAM_PHONE_AUDIO] = enabled }
+
+    suspend fun setTvAudioOnlyMode(enabled: Boolean) = edit { it[KEY_TV_AUDIO_ONLY_MODE] = enabled }
 
     suspend fun setPreferredMicDeviceId(deviceId: Int) = edit { it[KEY_MIC_DEVICE_ID] = deviceId }
 
@@ -105,6 +111,8 @@ class SettingsRepository(private val context: Context) {
         val KEY_DRM_COMPAT = booleanPreferencesKey("drmCompat")
         val KEY_VIDEO_CALL_MODE = booleanPreferencesKey("videoCallMode")
         val KEY_MIX_MIC = booleanPreferencesKey("mixMicrophoneInCalls")
+        val KEY_STREAM_PHONE_AUDIO = booleanPreferencesKey("streamPhoneAudio")
+        val KEY_TV_AUDIO_ONLY_MODE = booleanPreferencesKey("tvAudioOnlyMode")
         val KEY_MIC_DEVICE_ID = intPreferencesKey("preferredMicDeviceId")
         val KEY_OUTPUT_DEVICE_ID = intPreferencesKey("preferredOutputDeviceId")
         val KEY_THEME_MODE = stringPreferencesKey("themeMode")

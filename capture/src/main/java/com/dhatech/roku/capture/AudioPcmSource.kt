@@ -17,20 +17,12 @@ import android.media.AudioFormat as AndroidAudioFormat
 
 /**
  * Emits raw playback-audio PCM chunks (little-endian 16-bit, stereo).
- *
- * The RAOP (classic AirPlay) path needs uncompressed L16 audio rather than the
- * AAC-ELD the mirroring path encodes, so this is [AudioEncoder]'s capture half
- * without the codec. Chunks come out at exactly [chunkBytes] so the packetiser
- * downstream never has to re-buffer.
- *
- * Same capture rules as [AudioEncoder]: rides on the MediaProjection grant,
- * only USAGE_MEDIA/GAME playback is capturable, and apps that forbid capture
- * stay silent — a silent stream is normal, not a failure.
  */
 class AudioPcmSource(
     private val projection: MediaProjection,
     private val format: AudioFormat = AudioFormat(),
     private val chunkBytes: Int,
+    private val gainProvider: () -> Float = { 1.0f },
 ) : Closeable {
 
     private val released = AtomicBoolean(false)
@@ -44,31 +36,36 @@ class AudioPcmSource(
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
     fun frames(): Flow<ByteArray> = callbackFlow {
         try {
-            val audioRecord = createAudioRecord()
-            if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { audioRecord.release() }
-                throw IllegalStateException("AudioRecord failed to initialize (state=${audioRecord.state})")
+            var activeRecord = createAudioRecord()
+            if (activeRecord.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { activeRecord.release() }
+                throw IllegalStateException("AudioRecord failed to initialize (state=${activeRecord.state})")
             }
-            record = audioRecord
-            audioRecord.startRecording()
+            record = activeRecord
+            activeRecord.startRecording()
             isCapturing = true
             Log.i(
                 TAG,
                 "Capturing PCM ${format.sampleRate}Hz x${format.channelCount}, $chunkBytes-byte chunks",
             )
             val buffer = ByteArray(chunkBytes)
-            while (isCapturing) {
-                val read = runCatching { audioRecord.read(buffer, 0, buffer.size) }
+            var keepReading = true
+            while (isCapturing && keepReading) {
+                val read = runCatching { activeRecord.read(buffer, 0, buffer.size) }
                     .onFailure { Log.w(TAG, "AudioRecord read failed", it) }
                     .getOrDefault(-1)
                 if (read < 0) {
-                    Log.w(TAG, "AudioRecord read stopped (code=$read); ending PCM capture")
-                    break
-                }
-                if (read == buffer.size) {
-                    trySend(buffer.copyOf())
+                    val recovered = recoverAudioRecord(activeRecord)
+                    if (recovered == null) {
+                        keepReading = false
+                    } else {
+                        activeRecord = recovered
+                        record = recovered
+                    }
                 } else if (read > 0) {
-                    trySend(buffer.copyOf(read))
+                    PcmGain.applyInPlace(buffer, read, gainProvider())
+                    val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
+                    trySend(chunk)
                 }
             }
         } catch (e: Exception) {
@@ -79,6 +76,34 @@ class AudioPcmSource(
         awaitClose { close() }
     }.flowOn(Dispatchers.IO)
 
+    @SuppressLint("MissingPermission")
+    private fun recoverAudioRecord(failedRecord: AudioRecord): AudioRecord? {
+        runCatching { failedRecord.stop() }
+        runCatching { failedRecord.release() }
+        var recovered: AudioRecord? = null
+        var attempt = 1
+        while (attempt <= MAX_AUDIO_RECOVERIES && recovered == null && isCapturing) {
+            val slept = runCatching { Thread.sleep(RECOVERY_DELAY_MS) }.isSuccess
+            if (slept && isCapturing) {
+                val candidate = runCatching { createAudioRecord() }.getOrNull()
+                if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED &&
+                    runCatching { candidate.startRecording() }.isSuccess
+                ) {
+                    Log.i(TAG, "Recovered PCM capture after interruption (attempt $attempt)")
+                    recovered = candidate
+                } else {
+                    runCatching { candidate?.release() }
+                }
+            }
+            attempt++
+        }
+        if (recovered == null) {
+            Log.w(TAG, "AudioRecord read stopped; ending PCM capture")
+        }
+        return recovered
+    }
+
+    @SuppressLint("MissingPermission")
     private fun createAudioRecord(): AudioRecord {
         val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -124,5 +149,7 @@ class AudioPcmSource(
         const val TAG = "AudioPcmSource"
         const val MIN_BUFFER_FLOOR_BYTES = 4 * 1024
         const val BUFFER_SLACK = 4
+        const val MAX_AUDIO_RECOVERIES = 3
+        const val RECOVERY_DELAY_MS = 250L
     }
 }

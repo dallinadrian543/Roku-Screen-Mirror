@@ -98,4 +98,10 @@
     <string name="action_choose_device">Choisir un appareil pour diffuser</string>
     <string name="choose_device_title">Choisir un appareil</string>
     <string name="choose_device_subtitle">Sélectionnez l’appareil Roku ou AirPlay vers lequel diffuser :</string>
+    <string name="tv_audio_only_chip">Audio sur la TV</string>
+    <string name="settings_section_phone_audio">Audio du téléphone et multimédia</string>
+    <string name="settings_stream_phone_audio">Diffuser tout l’audio et les médias</string>
+    <string name="settings_stream_phone_audio_summary">Envoie la musique, les vidéos, les jeux et le son des apps vers la TV via AirPlay</string>
+    <string name="settings_tv_audio_only">Lire sur la TV uniquement (téléphone silencieux)</string>
+    <string name="settings_tv_audio_only_summary">Réduit le haut-parleur du téléphone tout en gardant le son TV à plein volume</string>
 </resources>

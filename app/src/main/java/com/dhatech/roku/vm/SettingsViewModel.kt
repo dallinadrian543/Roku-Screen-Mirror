@@ -63,6 +63,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         repository.setMixMicrophoneInCalls(enabled)
     }
 
+    fun setStreamPhoneAudio(enabled: Boolean) = viewModelScope.launch {
+        repository.setStreamPhoneAudio(enabled)
+        if (!enabled) {
+            repository.setTvAudioOnlyMode(false)
+        }
+    }
+
+    fun setTvAudioOnlyMode(enabled: Boolean) = viewModelScope.launch {
+        if (enabled) {
+            repository.setStreamPhoneAudio(true)
+        }
+        repository.setTvAudioOnlyMode(enabled)
+    }
+
     fun setPreferredMicDeviceId(deviceId: Int) = viewModelScope.launch {
         repository.setPreferredMicDeviceId(deviceId)
     }

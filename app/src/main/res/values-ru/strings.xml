@@ -98,4 +98,10 @@
     <string name="action_choose_device">Выбрать устройство для трансляции</string>
     <string name="choose_device_title">Выберите устройство</string>
     <string name="choose_device_subtitle">Выберите устройство Roku или AirPlay для трансляции:</string>
+    <string name="tv_audio_only_chip">Звук на ТВ</string>
+    <string name="settings_section_phone_audio">Звук телефона и медиа</string>
+    <string name="settings_stream_phone_audio">Передавать весь звук и медиа</string>
+    <string name="settings_stream_phone_audio_summary">Отправляет музыку, видео, игры и звук приложений на ТВ по AirPlay</string>
+    <string name="settings_tv_audio_only">Воспроизводить только на ТВ (тише на телефоне)</string>
+    <string name="settings_tv_audio_only_summary">Уменьшает громкость динамика телефона, сохраняя полную громкость на ТВ</string>
 </resources>

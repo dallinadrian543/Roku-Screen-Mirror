@@ -70,6 +70,7 @@
 
     <string name="mic_silenced_notice">Active video call holds exclusive microphone priority; playback audio continues casting.</string>
 
+    <string name="tv_audio_only_chip">Play Audio on TV</string>
     <string name="call_mode_chip">Video Call Mode</string>
     <string name="audio_routing_chip">Audio &amp; Mic</string>
     <string name="audio_routing_title">Audio &amp; Microphone Routing</string>
@@ -120,7 +121,13 @@
     <string name="settings_low_latency">Low-latency streaming</string>
     <string name="settings_low_latency_summary">Uses 35 ms playout buffer, DSCP low-delay routing, and low-latency hardware encoder hints</string>
     <string name="settings_auto_reconnect">Auto-reconnect</string>
-    <string name="settings_auto_reconnect_summary">Automatically retries up to 3 times if Wi-Fi drops briefly</string>
+    <string name="settings_auto_reconnect_summary">Automatically retries up to 5 times if Wi-Fi drops briefly</string>
+
+    <string name="settings_section_phone_audio">Phone &amp; Media Audio</string>
+    <string name="settings_stream_phone_audio">Stream all phone &amp; media audio</string>
+    <string name="settings_stream_phone_audio_summary">Sends music, video, games, and app audio to the TV over AirPlay</string>
+    <string name="settings_tv_audio_only">Play on TV only (quiet phone speaker)</string>
+    <string name="settings_tv_audio_only_summary">Lowers the phone speaker volume while keeping TV audio at full volume</string>
 
     <string name="settings_section_drm_calls">DRM &amp; Video Calls</string>
     <string name="settings_drm_compat">DRM compatibility mode</string>
