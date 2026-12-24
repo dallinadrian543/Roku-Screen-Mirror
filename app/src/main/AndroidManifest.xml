@@ -14,6 +14,9 @@
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
 
+    <!-- Android 17 (API 37+) requires explicit permission for local network sockets and mDNS. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
     <!--
       BLE beacon discovery (uxplay-style): receivers may advertise their
       address:port as an Apple AirPlay data unit (company 0x004C, type 0x09)

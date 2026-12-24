@@ -486,7 +486,7 @@ class ScreenEncoder(
         const val TAG = "ScreenEncoder"
         const val MIME_H264 = MediaFormat.MIMETYPE_VIDEO_AVC
         const val VIRTUAL_DISPLAY_NAME = "RokuCast"
-        const val SHARED_BUFFER_CAPACITY = 32
+        const val SHARED_BUFFER_CAPACITY = 12
         const val MAX_CODEC_RECOVERIES = 3
 
         /** Resend the previous frame after this long with no screen change. */

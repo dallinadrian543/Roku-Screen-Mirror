@@ -1,9 +1,11 @@
 package com.dhatech.roku.service
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +13,10 @@ import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -75,6 +81,10 @@ class MirrorService : Service() {
     private var settingsObserverJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var boundNetwork: Network? = null
 
     private val speakerAttenuator by lazy { PhoneSpeakerAttenuator(this) }
 
@@ -184,6 +194,8 @@ class MirrorService : Service() {
         registerProjectionCallback(mediaProjection)
         projection = mediaProjection
         acquireLocks()
+        registerWifiNetworkMonitor()
+        logRuntimeDiagnostics(audioOnly = audioOnly, videoOnly = videoOnly)
         startMetricNotificationObserver(target.name)
         startSettingsObserver(videoOnly)
 
@@ -244,6 +256,7 @@ class MirrorService : Service() {
     private fun registerProjectionCallback(mediaProjection: MediaProjection) {
         val cb = object : MediaProjection.Callback() {
             override fun onStop() {
+                Log.w(TAG, "MediaProjection onStop() received (${runtimeStateSummary()})")
                 projectionRevoked = true
                 activeStreamingScope?.cancel()
             }
@@ -270,16 +283,24 @@ class MirrorService : Service() {
     private fun startMetricNotificationObserver(receiverName: String) {
         metricJob?.cancel()
         metricJob = scope.launch {
+            var lastNotifyMs = 0L
+            var lastStateClass: Class<out SessionState>? = null
             MirrorController.state.collect { state ->
                 val metrics = metricsText(state) ?: return@collect
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(
+                val now = SystemClock.elapsedRealtime()
+                val stateChanged = state::class.java != lastStateClass
+                if (!stateChanged && now - lastNotifyMs < NOTIFICATION_UPDATE_INTERVAL_MS) {
+                    return@collect
+                }
+                if (ContextCompat.checkSelfPermission(
                         this@MirrorService,
                         Manifest.permission.POST_NOTIFICATIONS,
                     ) != PackageManager.PERMISSION_GRANTED
                 ) {
                     return@collect
                 }
+                lastNotifyMs = now
+                lastStateClass = state::class.java
                 runCatching {
                     NotificationManagerCompat.from(this@MirrorService)
                         .notify(NOTIFICATION_ID, buildNotification(receiverName, metrics))
@@ -317,6 +338,7 @@ class MirrorService : Service() {
 
             val alac = AlacAudioEncoder(
                 projection = mediaProjection,
+                context = this@MirrorService,
                 gainProvider = { speakerAttenuator.currentCompensationGain() },
             )
             audioEncoder = alac
@@ -369,6 +391,7 @@ class MirrorService : Service() {
             val pcm = AudioPcmSource(
                 projection = mediaProjection,
                 chunkBytes = RaopAudioStream.FRAME_BYTES,
+                context = this@MirrorService,
                 gainProvider = { speakerAttenuator.currentCompensationGain() },
             )
             pcmSource = pcm
@@ -558,9 +581,13 @@ class MirrorService : Service() {
 
         val app = application as KiteApplication
         val wifi = WifiNetworkResolver.find(application).network
-        runCatching {
-            val cm = getSystemService(android.net.ConnectivityManager::class.java)
-            cm.bindProcessToNetwork(wifi)
+        if (wifi != null) {
+            boundNetwork = wifi
+            runCatching {
+                getSystemService(ConnectivityManager::class.java).bindProcessToNetwork(wifi)
+            }
+        } else {
+            Log.w(TAG, "No active Wi-Fi network handle found during connect; leaving default routing")
         }
 
         val mirrorSession = MirrorSession(
@@ -681,12 +708,27 @@ class MirrorService : Service() {
         settings: MirrorSettings,
         videoOnly: Boolean,
     ): AudioFrameSource? {
-        if (videoOnly || !settings.streamPhoneAudio) return null
+        if (videoOnly || !settings.streamPhoneAudio) {
+            Log.i(
+                TAG,
+                "Audio capture disabled (videoOnly=$videoOnly, streamPhoneAudio=${settings.streamPhoneAudio})",
+            )
+            return null
+        }
         if (!hasAudioPermission()) {
             Log.w(TAG, "RECORD_AUDIO not granted; casting video without sound")
             return null
         }
-        if (mirrorSession.modernAudio == null && mirrorSession.audioStream == null) return null
+        val sink = when {
+            mirrorSession.modernAudio != null -> "modern"
+            mirrorSession.audioStream != null -> "legacy"
+            else -> null
+        }
+        if (sink == null) {
+            Log.w(TAG, "Receiver did not establish an audio stream; casting video without sound")
+            return null
+        }
+        Log.i(TAG, "Starting phone audio capture (sink=$sink, tvAudioOnly=${settings.tvAudioOnlyMode})")
 
         val app = application as KiteApplication
         val audioManager = getSystemService(AudioManager::class.java)
@@ -697,6 +739,7 @@ class MirrorService : Service() {
         }
         return AlacAudioEncoder(
             projection = mediaProjection,
+            context = this@MirrorService,
             mixMicrophone = settings.videoCallMode && settings.mixMicrophoneInCalls,
             preferredMicDevice = preferredMic,
             audioManager = audioManager,
@@ -723,7 +766,7 @@ class MirrorService : Service() {
             lockRefreshTicks++
             if (lockRefreshTicks >= WAKELOCK_RENEW_TICKS) {
                 lockRefreshTicks = 0
-                runCatching { wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS) }
+                ensureLocksHeld()
             }
             mirrorSession.refreshStatistics()
             if (!adaptiveEnabled || stream == null || screenEncoder == null) continue
@@ -838,10 +881,12 @@ class MirrorService : Service() {
         runCatching { projection?.stop() }
         projection = null
         releaseLocks()
+        unregisterWifiNetworkMonitor()
         runCatching { speakerAttenuator.restore() }
         runCatching { (application as KiteApplication).audioRouting.restoreDefaultRouting() }
+        boundNetwork = null
         runCatching {
-            getSystemService(android.net.ConnectivityManager::class.java)
+            getSystemService(ConnectivityManager::class.java)
                 .bindProcessToNetwork(null)
         }
     }
@@ -852,12 +897,69 @@ class MirrorService : Service() {
             setReferenceCounted(false)
             acquire(WAKE_LOCK_TIMEOUT_MS)
         }
-        val wifi = getSystemService(WifiManager::class.java)
-        wifiLock = runCatching {
-            wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WIFI_LOCK_TAG)
-        }.getOrNull()?.apply {
-            setReferenceCounted(false)
-            runCatching { acquire() }
+        wifiLock = createAndAcquireWifiLock()
+    }
+
+    private fun createAndAcquireWifiLock(): WifiManager.WifiLock? {
+        val wifi = getSystemService(WifiManager::class.java) ?: return null
+        val modes = intArrayOf(
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+            @Suppress("DEPRECATION")
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+        )
+        for (mode in modes) {
+            val lock = runCatching { wifi.createWifiLock(mode, WIFI_LOCK_TAG) }.getOrNull() ?: continue
+            lock.setReferenceCounted(false)
+            runCatching { lock.acquire() }
+            if (lock.isHeld) return lock
+        }
+        return null
+    }
+
+    private fun ensureLocksHeld() {
+        runCatching { wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        if (wifiLock?.isHeld != true) {
+            wifiLock = createAndAcquireWifiLock()
+        }
+    }
+
+    private fun registerWifiNetworkMonitor() {
+        unregisterWifiNetworkMonitor()
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (boundNetwork == null) {
+                    boundNetwork = network
+                    runCatching { cm.bindProcessToNetwork(network) }
+                    Log.i(TAG, "Bound casting process to Wi-Fi network $network")
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (boundNetwork == network) {
+                    Log.w(TAG, "Bound Wi-Fi network $network lost (${runtimeStateSummary()})")
+                    boundNetwork = null
+                    runCatching { cm.bindProcessToNetwork(null) }
+                }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            wifiNetworkCallback = callback
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to register Wi-Fi NetworkCallback", err)
+        }
+    }
+
+    private fun unregisterWifiNetworkMonitor() {
+        val cb = wifiNetworkCallback ?: return
+        wifiNetworkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
         }
     }
 
@@ -866,6 +968,34 @@ class MirrorService : Service() {
         wakeLock = null
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wifiLock = null
+    }
+
+    private fun logRuntimeDiagnostics(audioOnly: Boolean, videoOnly: Boolean) {
+        Log.i(
+            TAG,
+            "[CAST-START] audioOnly=$audioOnly videoOnly=$videoOnly ${runtimeStateSummary()}",
+        )
+    }
+
+    private fun runtimeStateSummary(): String {
+        val power = getSystemService(PowerManager::class.java)
+        val activity = getSystemService(ActivityManager::class.java)
+        val usage = getSystemService(UsageStatsManager::class.java)
+        val localNet = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return "sdk=${Build.VERSION.SDK_INT} " +
+            "batteryExempt=${power?.isIgnoringBatteryOptimizations(packageName)} " +
+            "powerSave=${power?.isPowerSaveMode} " +
+            "bgRestricted=${activity?.isBackgroundRestricted} " +
+            "bucket=${usage?.appStandbyBucket} " +
+            "recAudio=${hasAudioPermission()} " +
+            "localNet=$localNet " +
+            "wakeHeld=${wakeLock?.isHeld} " +
+            "wifiHeld=${wifiLock?.isHeld}"
     }
 
     private fun metricsText(state: SessionState): String? = when (state) {
@@ -917,6 +1047,10 @@ class MirrorService : Service() {
             .addAction(0, getString(R.string.notification_stop), stopIntent)
             .setOngoing(true)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
     }
@@ -952,12 +1086,33 @@ class MirrorService : Service() {
 
     private fun Intent.bitRateOverride(): Int? = getIntExtra(EXTRA_BIT_RATE, 0).takeIf { it > 0 }
 
+    override fun onTimeout(startId: Int) {
+        Log.e(TAG, "Foreground service timeout (startId=$startId, ${runtimeStateSummary()})")
+        cleanupAllAndStop()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.e(TAG, "Foreground service timeout (startId=$startId, fgsType=$fgsType, ${runtimeStateSummary()})")
+        cleanupAllAndStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Log.w(TAG, "onTrimMemory(level=$level, ${runtimeStateSummary()})")
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Log.w(TAG, "onLowMemory(${runtimeStateSummary()})")
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep foreground casting alive when the user switches away or swipes Recents.
-        Log.d(TAG, "Task removed while service active; continuing foreground cast")
+        Log.d(TAG, "Task removed while service active; continuing foreground cast (${runtimeStateSummary()})")
     }
 
     override fun onDestroy() {
+        Log.i(TAG, "MirrorService onDestroy (manualStop=$manualStopRequested, revoked=$projectionRevoked)")
         cleanupAll()
         scope.cancel()
         MirrorController.onPublish = null
@@ -972,7 +1127,8 @@ class MirrorService : Service() {
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
         private const val WAKELOCK_RENEW_TICKS = 60
         private const val STATS_INTERVAL_MS = 1_000L
-        private const val FRAME_BUFFER = 8
+        private const val NOTIFICATION_UPDATE_INTERVAL_MS = 2_000L
+        private const val FRAME_BUFFER = 6
         private const val DEFAULT_MAX_LONG_EDGE = 1920
         private const val DEFAULT_FRAME_RATE = 30
         private const val MAX_RECONNECT_ATTEMPTS = 5

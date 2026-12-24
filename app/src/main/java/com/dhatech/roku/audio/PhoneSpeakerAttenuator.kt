@@ -134,6 +134,8 @@ class PhoneSpeakerAttenuator(context: Context) {
                 attenuatedIndex = actualIdx
                 attenuated = true
                 Log.i(TAG, "Speaker attenuated for TV audio mode: vol $currentIdx -> $actualIdx")
+            } else {
+                Log.w(TAG, "setStreamVolume($currentIdx -> $targetIdx) had no effect (actual=$actualIdx)")
             }
         }
     }

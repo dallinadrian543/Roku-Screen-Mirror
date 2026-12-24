@@ -99,6 +99,10 @@ class TilePickerActivity : ComponentActivity() {
         val needed = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             add(Manifest.permission.POST_NOTIFICATIONS)
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            }
             add(Manifest.permission.BLUETOOTH_SCAN)
         }
         val missing = needed.filter {

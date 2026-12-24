@@ -248,12 +248,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestRuntimePermissions() {
-        val needed = listOf(
-            Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.NEARBY_WIFI_DEVICES,
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.RECORD_AUDIO,
-        )
+        val needed = buildList {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            }
+            add(Manifest.permission.BLUETOOTH_SCAN)
+            add(Manifest.permission.RECORD_AUDIO)
+        }
         val missing = needed.filter {
             androidx.core.content.ContextCompat.checkSelfPermission(
                 this,
