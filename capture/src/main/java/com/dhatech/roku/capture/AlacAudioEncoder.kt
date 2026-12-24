@@ -59,8 +59,12 @@ class AlacAudioEncoder(
 
             val activeMixer = startMicMixerIfRequested()
             val reader = thread(name = "roku-alac-reader") {
-                readAndEncodeLoop(session, activeMixer) { encodedFrame ->
-                    !trySend(encodedFrame).isClosed
+                try {
+                    readAndEncodeLoop(session, activeMixer) { encodedFrame ->
+                        !trySend(encodedFrame).isClosed
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "ALAC audio reader stopped unexpectedly", e)
                 }
             }
             readerThread = reader

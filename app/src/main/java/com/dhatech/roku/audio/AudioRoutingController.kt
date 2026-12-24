@@ -48,17 +48,21 @@ class AudioRoutingController(context: Context) {
     }
 
     init {
-        audioManager?.registerAudioDeviceCallback(deviceCallback, mainHandler)
-        audioManager?.addOnCommunicationDeviceChangedListener(
-            appContext.mainExecutor,
-            commListener,
-        )
+        runCatching { audioManager?.registerAudioDeviceCallback(deviceCallback, mainHandler) }
+            .onFailure { Log.w(TAG, "Unable to register AudioDeviceCallback", it) }
+        runCatching {
+            audioManager?.addOnCommunicationDeviceChangedListener(
+                appContext.mainExecutor,
+                commListener,
+            )
+        }.onFailure { Log.w(TAG, "Unable to register communication device listener", it) }
         refresh()
     }
 
     fun refresh() {
         val manager = audioManager ?: return
-        val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        val inputs = runCatching { manager.getDevices(AudioManager.GET_DEVICES_INPUTS) }
+            .getOrDefault(emptyArray())
             .filter { it.isSource && isUserFacingInput(it.type) }
             .distinctBy { "${it.type}:${it.productName}" }
             .map { info ->
@@ -74,7 +78,8 @@ class AudioRoutingController(context: Context) {
         val rawOutputs = if (commDevices.isNotEmpty()) {
             commDevices
         } else {
-            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            runCatching { manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }
+                .getOrDefault(emptyArray())
                 .filter { it.isSink && isUserFacingOutput(it.type) }
         }
         val outputs = rawOutputs

@@ -9,10 +9,13 @@ import com.dhatech.roku.airplay.session.CredentialStore
 import com.dhatech.roku.audio.AudioRoutingController
 import com.dhatech.roku.cast.R
 import com.dhatech.roku.data.DataStoreCredentialStore
+import com.dhatech.roku.logs.CrashRecorder
 import com.dhatech.roku.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -25,10 +28,14 @@ class KiteApplication : Application() {
     val discovery: ReceiverDiscovery by lazy { ReceiverDiscovery(this) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(this) }
     val audioRouting: AudioRoutingController by lazy { AudioRoutingController(this) }
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val appExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        CrashRecorder.recordNonFatal(this, "KiteApplication.appScope", throwable)
+    }
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + appExceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
+        CrashRecorder.install(this)
         com.dhatech.roku.airplay.discovery.WifiNetworkResolver.init(this)
         createNotificationChannel()
         appScope.launch {
@@ -41,6 +48,7 @@ class KiteApplication : Application() {
                         host to port
                     }
                 }
+                .catch { err -> CrashRecorder.recordNonFatal(this@KiteApplication, "knownEndpoints", err) }
                 .collect { endpoints ->
                     discovery.setKnownEndpoints(endpoints)
                 }

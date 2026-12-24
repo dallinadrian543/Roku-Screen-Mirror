@@ -102,13 +102,15 @@ class MicCaptureMixer(
 
     @SuppressLint("MissingPermission")
     private fun checkSilenced(record: AudioRecord, audioManager: AudioManager?) {
-        val configs: List<AudioRecordingConfiguration> = audioManager?.activeRecordingConfigurations ?: return
-        val sessionId = record.audioSessionId
+        val configs: List<AudioRecordingConfiguration> = runCatching {
+            audioManager?.activeRecordingConfigurations
+        }.getOrNull() ?: return
+        val sessionId = runCatching { record.audioSessionId }.getOrNull() ?: return
         val silenced = configs.firstOrNull { it.clientAudioSessionId == sessionId }?.isClientSilenced ?: false
         if (silenced != lastSilenced) {
             lastSilenced = silenced
             Log.i(TAG, "Call mic mixing silenced=$silenced")
-            onSilencedChanged?.invoke(silenced)
+            runCatching { onSilencedChanged?.invoke(silenced) }
         }
     }
 

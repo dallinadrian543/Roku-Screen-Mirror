@@ -106,9 +106,10 @@ fun StatusPanel(
                                 )
                             }
                         }
-                        if (onRetry != null && current.receiver != null) {
+                        val retryReceiver = current.receiver
+                        if (onRetry != null && retryReceiver != null) {
                             TextButton(
-                                onClick = { onRetry(current.receiver!!) },
+                                onClick = { onRetry(retryReceiver) },
                                 modifier = Modifier.testTag("retry_cast_button"),
                             ) {
                                 Text(

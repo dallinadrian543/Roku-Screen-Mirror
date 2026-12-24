@@ -43,8 +43,14 @@ object Logs {
             out.appendLine("---- runtime state ----")
             out.appendLine(dumpRuntimeState(context))
             out.appendLine()
+            out.appendLine("---- recorded crashes ----")
+            out.appendLine(CrashRecorder.read(context) ?: "none")
+            out.appendLine()
             out.appendLine("---- recent process exits ----")
             out.appendLine(dumpExitReasons(context))
+            out.appendLine()
+            out.appendLine("---- logcat crash buffer (uid) ----")
+            out.appendLine(dumpCrashBuffer() ?: "none")
             out.appendLine()
             out.appendLine("---- logcat (pid ${Process.myPid()}) ----")
             out.appendLine(dumpLogcat())
@@ -74,15 +80,34 @@ object Logs {
         if (exits.isEmpty()) return "none"
         exits.joinToString("\n") { info ->
             val whenText = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(info.timestamp))
-            "$whenText pid=${info.pid} reason=${exitReasonName(info.reason)} " +
-                "status=${info.status} pss=${info.pss}KB rss=${info.rss}KB desc=${info.description}"
+            val tracePreview = readExitTracePreview(info)
+            buildString {
+                append(
+                    "$whenText pid=${info.pid} reason=${exitReasonName(info.reason)} " +
+                        "status=${info.status} importance=${info.importance} " +
+                        "pss=${info.pss}KB rss=${info.rss}KB desc=${info.description}",
+                )
+                if (!tracePreview.isNullOrBlank()) {
+                    append('\n')
+                    append(tracePreview)
+                }
+            }
         }
     }.getOrElse { "error: ${it.message}" }
+
+    private fun readExitTracePreview(info: ApplicationExitInfo): String? = runCatching {
+        info.traceInputStream?.bufferedReader()?.use { reader ->
+            val buffer = CharArray(MAX_EXIT_TRACE_CHARS)
+            val count = reader.read(buffer)
+            if (count > 0) String(buffer, 0, count).trim() else null
+        }
+    }.getOrNull()
 
     private fun isGranted(context: Context, permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun standbyBucketName(bucket: Int?): String = when (bucket) {
+        STANDBY_BUCKET_EXEMPTED -> "EXEMPTED"
         UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "ACTIVE"
         UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> "WORKING_SET"
         UsageStatsManager.STANDBY_BUCKET_FREQUENT -> "FREQUENT"
@@ -118,6 +143,14 @@ object Logs {
             .ifBlank { "?" }
     }.getOrDefault("?")
 
+    private fun dumpCrashBuffer(): String? = runCatching {
+        val process = Runtime.getRuntime().exec(arrayOf("logcat", "-b", "crash", "-d", "-v", "time"))
+        val output = process.inputStream.use { it.readBytes().decodeToString() }
+        process.waitFor()
+        process.destroy()
+        output.ifBlank { null }
+    }.getOrNull()
+
     /**
      * `logcat -d` (dump and exit). Returns null on failure so the bundle keeps
      * whatever context it already has — a missing log should not block sharing.
@@ -133,4 +166,6 @@ object Logs {
     }.getOrNull()
 
     private const val MAX_EXIT_REASONS = 10
+    private const val MAX_EXIT_TRACE_CHARS = 4_096
+    private const val STANDBY_BUCKET_EXEMPTED = 5
 }

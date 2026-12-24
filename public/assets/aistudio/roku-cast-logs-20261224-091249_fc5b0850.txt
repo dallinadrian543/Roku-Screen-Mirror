@@ -1,0 +1,150 @@
+Roku Screen Mirroring 1.0.4-testing
+Device: Google Pixel 8, Android 17 (SDK 37)
+Collected: Thu Dec 24 09:12:49 PST 2026
+
+---- runtime state ----
+ignoringBatteryOptimizations=true
+powerSaveMode=false
+backgroundRestricted=false
+appStandbyBucket=5
+RECORD_AUDIO=true
+POST_NOTIFICATIONS=true
+NEARBY_WIFI_DEVICES=true
+ACCESS_LOCAL_NETWORK=true
+
+---- recent process exits ----
+12-24 09:12:34 pid=10827 reason=CRASH status=0 pss=0KB rss=349220KB desc=crash
+12-24 09:11:47 pid=10278 reason=CRASH status=0 pss=0KB rss=0KB desc=crash
+12-24 09:11:44 pid=10278 reason=CRASH status=0 pss=0KB rss=0KB desc=crash
+12-24 09:11:21 pid=9565 reason=USER_REQUESTED status=0 pss=0KB rss=363608KB desc=[FORCE STOP] stop com.dhatech.roku.cast due to from pid 5636 (com.android.settings)
+12-24 09:09:45 pid=9318 reason=CRASH status=0 pss=0KB rss=0KB desc=crash
+12-24 09:09:35 pid=9086 reason=CRASH status=0 pss=0KB rss=0KB desc=crash
+12-24 09:09:25 pid=8931 reason=CRASH status=0 pss=0KB rss=0KB desc=crash
+12-24 09:09:13 pid=8678 reason=CRASH status=0 pss=0KB rss=333508KB desc=crash
+12-24 09:09:11 pid=8678 reason=CRASH status=0 pss=0KB rss=333508KB desc=crash
+12-24 09:08:49 pid=8581 reason=CRASH status=0 pss=0KB rss=0KB desc=crash
+
+---- logcat (pid 11176) ----
+--------- beginning of main
+12-24 09:12:42.154 I/Zygote  (11176): Process 11176 created for com.dhatech.roku.cast
+12-24 09:12:42.156 I/atech.roku.cast(11176): Late-enabling -Xcheck:jni
+12-24 09:12:42.170 I/atech.roku.cast(11176): Using generational CollectorTypeCMC GC.
+12-24 09:12:42.176 D/nativeloader(11176): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-24 09:12:42.189 I/ActivityThread(11176): Relaunch all activities: onCoreSettingsChange
+12-24 09:12:42.198 D/CompatChangeReporter(11176): Compat change id reported: 333566037; UID 10426; state: ENABLED
+12-24 09:12:42.199 D/ApplicationLoaders(11176): Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-24 09:12:42.199 D/ApplicationLoaders(11176): Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-24 09:12:42.371 D/nativeloader(11176): Configuring clns-9 for other apk /data/app/~~CcRPLOKL0R8ntcFzmFrFfQ==/com.dhatech.roku.cast-ne0xb-9AiLEr1VHeuf8m0g==/base.apk. target_sdk_version=37, uses_libraries=, library_path=/data/app/~~CcRPLOKL0R8ntcFzmFrFfQ==/com.dhatech.roku.cast-ne0xb-9AiLEr1VHeuf8m0g==/lib/arm64:/data/app/~~CcRPLOKL0R8ntcFzmFrFfQ==/com.dhatech.roku.cast-ne0xb-9AiLEr1VHeuf8m0g==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/com.dhatech.roku.cast
+--------- beginning of system
+12-24 09:12:42.377 D/ActivityThread(11176): Set OS env TMPDIR to /data/user/0/com.dhatech.roku.cast/cache
+12-24 09:12:42.378 V/GraphicsEnvironment(11176): Currently set values for:
+12-24 09:12:42.378 V/GraphicsEnvironment(11176):   angle_gl_driver_selection_pkgs=[com.android.angle]
+12-24 09:12:42.378 V/GraphicsEnvironment(11176):   angle_gl_driver_selection_values=[angle]
+12-24 09:12:42.378 V/GraphicsEnvironment(11176): com.dhatech.roku.cast is not listed in per-application setting
+12-24 09:12:42.378 V/GraphicsEnvironment(11176): No special selections for ANGLE, returning default driver choice
+12-24 09:12:42.379 V/GraphicsEnvironment(11176): Neither updatable production driver nor prerelease driver is supported.
+12-24 09:12:42.381 D/CompatChangeReporter(11176): Compat change id reported: 407952621; UID 10426; state: ENABLED
+12-24 09:12:42.381 D/CompatChangeReporter(11176): Compat change id reported: 419020719; UID 10426; state: ENABLED
+12-24 09:12:42.404 I/WindowExtensionsImpl(11176): Initializing Window Extensions, vendor API level=10, activity embedding enabled=true
+12-24 09:12:42.408 W/UiContextUtils(11176): Requested context is a non-UI Context. Creating a UI-Context with display: 0. Context: Context=com.dhatech.roku.KiteApplication@6da69b3, of which baseContext=android.app.ContextImpl@aa5bb70
+12-24 09:12:42.411 I/SplitController(11176): Initializing Activity Embedding Controller.
+12-24 09:12:42.413 I/SplitController(11176): Setting embedding rules. Size: 0
+12-24 09:12:42.415 I/DisplayManager(11176): Choreographer implicitly registered for the refresh rate.
+12-24 09:12:42.415 I/ProtoLog(11176): ProtoLog ready to log to logcat
+12-24 09:12:42.415 D/atech.roku.cast(11176): Initializing ProtoLog
+12-24 09:12:42.415 D/ProtoLog(11176): Initializing ProtoLog DataSource
+12-24 09:12:42.416 D/vulkan  (11176): searching for layers in '/data/app/~~CcRPLOKL0R8ntcFzmFrFfQ==/com.dhatech.roku.cast-ne0xb-9AiLEr1VHeuf8m0g==/lib/arm64'
+12-24 09:12:42.416 I/ProtoLogConfigListener(11176): Connected and registered client with 1 groups to ProtoLogConfigurationService (viewerConfig=null)
+12-24 09:12:42.417 D/vulkan  (11176): searching for layers in '/data/app/~~CcRPLOKL0R8ntcFzmFrFfQ==/com.dhatech.roku.cast-ne0xb-9AiLEr1VHeuf8m0g==/base.apk!/lib/arm64-v8a'
+12-24 09:12:42.430 E/atech.roku.cast(11176): Invalid resource ID 0x00000000.
+12-24 09:12:42.455 D/CompatChangeReporter(11176): Compat change id reported: 418924588; UID 10426; state: ENABLED
+12-24 09:12:42.456 I/InputEventCompatHandler(11176): Input compatibility 413207127 is enabled for com.dhatech.roku.cast
+12-24 09:12:42.462 D/CompatChangeReporter(11176): Compat change id reported: 458413887; UID 10426; state: ENABLED
+12-24 09:12:42.466 D/WindowOnBackDispatcher(11176): setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@d1f84b7
+12-24 09:12:42.467 D/WindowOnBackDispatcher(11176): setOnBackInvokedCallbackInfo: android.app.Activity$$ExternalSyntheticLambda0@d1f84b7
+12-24 09:12:42.545 D/AudioSystem(11176): onNewService: media.audio_policy service obtained 0xb400006dcaceb8e0
+12-24 09:12:42.545 D/AudioSystem(11176): getService: IAudioPolicyService retrieved: 0xb400006dcaceb8e0  cached: 0xb400006dcaceb8e0
+12-24 09:12:42.545 I/AudioPortEventHandler(11176): init: AudioPortEventHandler successfully initialized
+12-24 09:12:42.552 I/AudioManager(11176): broadcastDeviceListChange_sync: device update event from native but no device diff found
+12-24 09:12:42.574 D/VRI[MainActivity](11176): WindowInsets changed: 1200x2667 statusBars:[0,147,0,0] navigationBars:[0,0,0,140] mandatorySystemGestures:[0,182,0,140] 
+12-24 09:12:42.629 I/HWUI    (11176): Using FreeType backend (prop=Auto)
+12-24 09:12:42.717 I/Surface (11176): Creating surface for consumer unnamed-11176-0 with slotExpansion=1 for 64 slots
+12-24 09:12:42.718 I/Surface (11176): Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-24 09:12:42.758 I/atech.roku.cast(11176): hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=37) using reflection: allowed
+12-24 09:12:42.782 I/ReceiverDiscovery(11176): Wi-Fi: ssid=<unknown ssid> state=3
+12-24 09:12:42.783 I/ReceiverDiscovery(11176): Multicast lock acquired: true
+12-24 09:12:42.795 I/NsdDiscoverySource(11176): NSD started for _airplay._tcp.
+12-24 09:12:42.795 I/NsdDiscoverySource(11176): NSD started for _raop._tcp.
+12-24 09:12:42.897 I/ReceiverDiscovery(11176): Binding JmDNS to local address: /192.168.0.41
+12-24 09:12:42.899 I/SubnetScanner(11176): Scanning 253 LAN hosts around 192.168.0.41/24
+12-24 09:12:42.946 D/InsetsController(11176): hide(ime())
+12-24 09:12:42.947 I/ImeTracker(11176): com.dhatech.roku.cast:c64c9f42: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-24 09:12:42.963 W/System.err(11176): SLF4J: No SLF4J providers were found.
+12-24 09:12:42.963 W/System.err(11176): SLF4J: Defaulting to no-operation (NOP) logger implementation
+12-24 09:12:42.963 W/System.err(11176): SLF4J: See https://www.slf4j.org/codes.html#noProviders for further details.
+12-24 09:12:43.029 I/ReceiverDiscovery(11176): JmDNS created on interface 192.168.0.41/192.168.0.41, host 192-168-0-41.local.
+12-24 09:12:43.030 I/ReceiverDiscovery(11176): Listening on _airplay._tcp.local.
+12-24 09:12:43.030 I/ReceiverDiscovery(11176): Listening on _raop._tcp.local.
+12-24 09:12:43.118 I/atech.roku.cast(11176): Compiler allocated 4558KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-24 09:12:43.356 I/ReceiverDiscovery(11176): Service added: 55in Hisense Roku TV
+12-24 09:12:43.362 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:43.366 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:43.369 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:43.371 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:43.516 I/ReceiverDiscovery(11176): Service added: Family Fun
+12-24 09:12:43.518 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:43.519 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:43.520 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:43.521 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:43.683 D/AppCompatDelegate(11176): Checking for metadata for AppLocalesMetadataHolderService : Service not found
+12-24 09:12:43.692 I/atech.roku.cast(11176): hiddenapi: Accessing hidden method Landroid/view/ViewGroup;->makeOptionalFitsSystemWindows()V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/appcompat/widget/ViewUtils; (domain=app, TargetSdkVersion=37) using reflection: allowed
+12-24 09:12:43.695 I/InputEventCompatHandler(11176): Input compatibility 413207127 is enabled for com.dhatech.roku.cast
+12-24 09:12:43.699 D/WindowOnBackDispatcher(11176): setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@b172f79
+12-24 09:12:43.699 D/WindowOnBackDispatcher(11176): setOnBackInvokedCallbackInfo: android.app.Activity$$ExternalSyntheticLambda0@b172f79
+12-24 09:12:43.708 D/VRI[SettingsActivity](11176): WindowInsets changed: 1200x2667 statusBars:[0,147,0,0] navigationBars:[0,0,0,140] mandatorySystemGestures:[0,182,0,140] 
+12-24 09:12:43.833 I/Surface (11176): Creating surface for consumer unnamed-11176-1 with slotExpansion=1 for 64 slots
+12-24 09:12:43.834 I/Surface (11176): Creating surface for consumer VRI[SettingsActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-24 09:12:44.036 D/InsetsController(11176): hide(ime())
+12-24 09:12:44.036 I/ImeTracker(11176): com.dhatech.roku.cast:3377d46f: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-24 09:12:44.190 I/RtspClient(11176): Connected to 192.168.0.168:7000 from 192.168.0.41
+12-24 09:12:44.191 I/RtspClient(11176): [HTTP] -> GET /info (body=0 bytes, encrypted=false, cseq=1)
+12-24 09:12:44.206 I/RtspClient(11176): [READ] <- 200 OK content-length=1897 cseq=1
+12-24 09:12:44.209 I/RtspClient(11176): Control connection closed
+12-24 09:12:44.209 I/SubnetScanner(11176): LAN scan (pass 1) found: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:44.263 I/RtspClient(11176): Connected to 192.168.0.161:7000 from 192.168.0.41
+12-24 09:12:44.264 I/RtspClient(11176): [HTTP] -> GET /info (body=0 bytes, encrypted=false, cseq=1)
+12-24 09:12:44.293 I/RtspClient(11176): [READ] <- 200 OK content-length=1756 cseq=1
+12-24 09:12:44.295 I/RtspClient(11176): Control connection closed
+12-24 09:12:44.295 I/SubnetScanner(11176): LAN scan (pass 1) found: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:44.375 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:7000 (failed to connect to /192.168.1.8 (port 7000) from /192.168.0.41 (port 57808) after 1500ms)
+12-24 09:12:44.375 I/RtspClient(11176): Control connection closed
+12-24 09:12:44.375 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:7000 (failed to connect to /192.168.1.8 (port 7000) from /192.168.0.41 (port 57822) after 1500ms)
+12-24 09:12:44.375 I/RtspClient(11176): Control connection closed
+12-24 09:12:44.382 D/VRI[MainActivity](11176): visibilityChanged oldVisibility=true newVisibility=false
+12-24 09:12:44.395 D/HWUI    (11176): endAllActiveAnimators on 0xb400006f0acf48c0 (UnprojectedRipple) with handle 0xb400006f2acbbd20
+12-24 09:12:44.888 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:44.889 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:44.890 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:44.891 I/ReceiverDiscovery(11176): Resolved receiver: 55in Hisense Roku TV (G210X) at 192.168.0.168:7000 via HAP
+12-24 09:12:44.892 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:44.893 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:44.894 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:44.895 I/ReceiverDiscovery(11176): Resolved receiver: Family Fun (3900X) at 192.168.0.161:7000 via HAP
+12-24 09:12:46.391 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:7100 (failed to connect to /192.168.1.8 (port 7100) from /192.168.0.41 (port 58348) after 1500ms)
+12-24 09:12:46.391 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.462 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:7100 (failed to connect to /192.168.1.8 (port 7100) from /192.168.0.41 (port 58356) after 1500ms)
+12-24 09:12:46.462 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.561 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:5000 (failed to connect to /192.168.1.8 (port 5000) from /192.168.0.41 (port 52900) after 1500ms)
+12-24 09:12:46.561 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.733 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:49152 (failed to connect to /192.168.1.8 (port 49152) from /192.168.0.41 (port 49074) after 1500ms)
+12-24 09:12:46.733 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.737 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:7001 (failed to connect to /192.168.1.8 (port 7001) from /192.168.0.41 (port 50070) after 1500ms)
+12-24 09:12:46.737 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.738 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:5000 (failed to connect to /192.168.1.8 (port 5000) from /192.168.0.41 (port 52910) after 1500ms)
+12-24 09:12:46.738 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.739 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:49152 (failed to connect to /192.168.1.8 (port 49152) from /192.168.0.41 (port 49082) after 1500ms)
+12-24 09:12:46.739 I/RtspClient(11176): Control connection closed
+12-24 09:12:46.740 D/EndpointProber(11176): AirPlay probe failed on 192.168.1.8:7001 (failed to connect to /192.168.1.8 (port 7001) from /192.168.0.41 (port 50086) after 1500ms)
+12-24 09:12:46.740 I/RtspClient(11176): Control connection closed
+12-24 09:12:47.951 D/ProfileInstaller(11176): Installing profile for com.dhatech.roku.cast
+

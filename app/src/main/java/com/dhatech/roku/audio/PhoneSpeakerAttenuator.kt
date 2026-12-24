@@ -96,18 +96,21 @@ class PhoneSpeakerAttenuator(context: Context) {
     }
 
     private fun applyIfNeededLocked(manager: AudioManager) {
-        if (manager.isVolumeFixed) return
+        val isFixed = runCatching { manager.isVolumeFixed }.getOrDefault(true)
+        if (isFixed) return
         if (!isBuiltInSpeakerActive(manager)) {
             restoreSavedVolumeLocked(manager)
             return
         }
         if (attenuated) return
 
-        val minIdx = manager.getStreamMinVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val maxIdx = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val minIdx = runCatching { manager.getStreamMinVolume(AudioManager.STREAM_MUSIC) }
+            .getOrDefault(1)
+            .coerceAtLeast(1)
+        val maxIdx = runCatching { manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
         if (maxIdx < minIdx) return
 
-        val currentIdx = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val currentIdx = runCatching { manager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
         val targetIdx = findQuietTargetIndex(manager, minIdx, maxIdx)
         val refIdx = if (currentIdx > targetIdx) {
             currentIdx

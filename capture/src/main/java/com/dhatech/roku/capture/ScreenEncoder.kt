@@ -134,14 +134,14 @@ class ScreenEncoder(
         val callback = createProjectionCallback(encoderHandler)
         projectionCallback = callback
 
-        val encoder = MediaCodec.createEncoderByType(MIME_H264)
-        codec = encoder
-
-        val callbackHandler = createCodecCallback(encoderHandler)
-        codecCallback = callbackHandler
-        encoder.setCallback(callbackHandler, encoderHandler)
-
         try {
+            val encoder = MediaCodec.createEncoderByType(MIME_H264)
+            codec = encoder
+
+            val callbackHandler = createCodecCallback(encoderHandler)
+            codecCallback = callbackHandler
+            encoder.setCallback(callbackHandler, encoderHandler)
+
             configureEncoder(encoder, currentFormat)
             val surface = encoder.createInputSurface()
             inputSurface = surface
@@ -197,7 +197,7 @@ class ScreenEncoder(
         object : MediaProjection.Callback() {
             override fun onStop() {
                 Log.i(TAG, "MediaProjection stopped by the system")
-                onProjectionStopped?.invoke()
+                runCatching { onProjectionStopped?.invoke() }
                 close()
             }
 
@@ -227,8 +227,8 @@ class ScreenEncoder(
                     codecRecoveries = 0
                     _encodedFrames.tryEmit(emitted)
                 }
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "Output buffer $index went away", e)
+            } catch (e: Exception) {
+                Log.w(TAG, "Output buffer $index failed", e)
             } finally {
                 runCatching { codec.releaseOutputBuffer(index, false) }
             }
@@ -240,7 +240,7 @@ class ScreenEncoder(
                 codecRecoveries++
                 encoderHandler.post { recoverCodec(e) }
             } else {
-                onFatalError?.invoke(e)
+                runCatching { onFatalError?.invoke(e) }
                 close()
             }
         }

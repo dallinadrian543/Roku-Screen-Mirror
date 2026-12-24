@@ -55,9 +55,11 @@ import com.dhatech.roku.capture.AudioPcmSource
 import com.dhatech.roku.capture.ScreenEncoder
 import com.dhatech.roku.capture.VideoFormat
 import com.dhatech.roku.cast.R
+import com.dhatech.roku.logs.CrashRecorder
 import com.dhatech.roku.settings.BitrateControlMode
 import com.dhatech.roku.settings.MirrorSettings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,7 +77,13 @@ import kotlinx.coroutines.launch
 @Suppress("LargeClass", "TooManyFunctions")
 class MirrorService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            CrashRecorder.recordNonFatal(this, "MirrorService.scope", throwable)
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + serviceExceptionHandler)
+    private val cleanupLock = Any()
     private var sessionJob: Job? = null
     private var metricJob: Job? = null
     private var settingsObserverJob: Job? = null
@@ -133,15 +141,19 @@ class MirrorService : Service() {
 
     @Suppress("LongMethod")
     private fun handleStart(intent: Intent) {
-        @Suppress("DEPRECATION")
-        val receiver = intent.getSerializableExtra(EXTRA_RECEIVER) as? SerializableReceiver
-        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        } else {
+        val receiver = runCatching {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        }
+            intent.getSerializableExtra(EXTRA_RECEIVER) as? SerializableReceiver
+        }.getOrNull()
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        val resultData: Intent? = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+            }
+        }.getOrNull()
 
         if (receiver == null || resultData == null) {
             Log.e(TAG, "Start request was missing the receiver or the projection grant")
@@ -164,33 +176,12 @@ class MirrorService : Service() {
         projectionRevoked = false
         encoderFatalError = null
 
-        val micType = if (useMicrophone && hasAudioPermission()) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        } else {
-            0
-        }
+        val includesMic = useMicrophone && hasAudioPermission()
+        val micType = if (includesMic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         val serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or micType
-        val foregroundStarted = runCatching {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(target.name), serviceTypes)
-        }.onFailure { err ->
-            Log.e(TAG, "Unable to promote service to foreground", err)
-            MirrorController.publish(
-                SessionState.Failed(target, getString(R.string.error_projection_grant_invalid), err),
-            )
-            stopSelf()
-        }.isSuccess
-        if (!foregroundStarted) return
+        if (!startForegroundSafely(target, serviceTypes, includesMic)) return
 
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        val mediaProjection = manager.getMediaProjection(resultCode, resultData)
-        if (mediaProjection == null) {
-            Log.e(TAG, "getMediaProjection returned null; the grant was probably consumed already")
-            MirrorController.publish(
-                SessionState.Failed(target, getString(R.string.error_projection_grant_invalid)),
-            )
-            stopSelf()
-            return
-        }
+        val mediaProjection = obtainMediaProjectionSafely(target, resultCode, resultData) ?: return
         registerProjectionCallback(mediaProjection)
         projection = mediaProjection
         acquireLocks()
@@ -214,6 +205,67 @@ class MirrorService : Service() {
                 videoOnly = videoOnly,
             )
         }
+    }
+
+    private fun startForegroundSafely(target: AirPlayReceiver, serviceTypes: Int, includesMic: Boolean): Boolean {
+        val notification = buildNotification(target.name)
+        val firstAttempt = runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceTypes)
+        }
+        val outcome = if (firstAttempt.isSuccess || !includesMic) {
+            firstAttempt
+        } else {
+            Log.w(
+                TAG,
+                "startForeground with microphone failed; retrying mediaProjection only",
+                firstAttempt.exceptionOrNull(),
+            )
+            runCatching {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
+            }
+        }
+        return outcome.isSuccess || failStartForeground(
+            target,
+            outcome.exceptionOrNull() ?: firstAttempt.exceptionOrNull(),
+        )
+    }
+
+    private fun failStartForeground(target: AirPlayReceiver, error: Throwable?): Boolean {
+        Log.e(TAG, "Unable to promote service to foreground", error)
+        if (error != null) CrashRecorder.recordNonFatal(this, "startForeground", error)
+        MirrorController.publish(
+            SessionState.Failed(target, getString(R.string.error_projection_grant_invalid), error),
+        )
+        stopSelf()
+        return false
+    }
+
+    private fun obtainMediaProjectionSafely(
+        target: AirPlayReceiver,
+        resultCode: Int,
+        resultData: Intent,
+    ): MediaProjection? {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val result = runCatching { manager?.getMediaProjection(resultCode, resultData) }
+        val projection = result.getOrNull()
+        if (projection != null) return projection
+        val err = result.exceptionOrNull()
+        if (err != null) {
+            Log.e(TAG, "getMediaProjection threw while starting cast", err)
+            CrashRecorder.recordNonFatal(this, "getMediaProjection", err)
+        } else {
+            Log.e(TAG, "getMediaProjection returned null; the grant was probably consumed already")
+        }
+        MirrorController.publish(
+            SessionState.Failed(target, getString(R.string.error_projection_grant_invalid), err),
+        )
+        stopSelf()
+        return null
     }
 
     private suspend fun launchRequestedChain(
@@ -598,7 +650,7 @@ class MirrorService : Service() {
         session = mirrorSession
 
         var connectionLostError: Throwable? = null
-        val streamingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val streamingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + serviceExceptionHandler)
         activeStreamingScope = streamingScope
         mirrorSession.onConnectionLost = { error ->
             connectionLostError = error
@@ -847,7 +899,7 @@ class MirrorService : Service() {
         stopSelf()
     }
 
-    private fun cleanupAttemptResourcesOnly() {
+    private fun cleanupAttemptResourcesOnly() = synchronized(cleanupLock) {
         runCatching { audioEncoder?.close() }
         runCatching { session?.close() }
         runCatching { raopSession?.close() }
@@ -868,7 +920,7 @@ class MirrorService : Service() {
         stopSelf()
     }
 
-    private fun cleanupAll() {
+    private fun cleanupAll() = synchronized(cleanupLock) {
         metricJob?.cancel()
         metricJob = null
         settingsObserverJob?.cancel()
@@ -887,16 +939,20 @@ class MirrorService : Service() {
         boundNetwork = null
         runCatching {
             getSystemService(ConnectivityManager::class.java)
-                .bindProcessToNetwork(null)
+                ?.bindProcessToNetwork(null)
         }
     }
 
     private fun acquireLocks() {
         val power = getSystemService(PowerManager::class.java)
-        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
-            setReferenceCounted(false)
-            acquire(WAKE_LOCK_TIMEOUT_MS)
-        }
+        wakeLock = runCatching {
+            power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)?.apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+        }.onFailure {
+            Log.w(TAG, "Unable to acquire partial wake lock", it)
+        }.getOrNull()
         wifiLock = createAndAcquireWifiLock()
     }
 
@@ -1066,18 +1122,20 @@ class MirrorService : Service() {
     @Suppress("DEPRECATION")
     private fun currentDisplayMetrics(): DisplayMetrics {
         val metrics = DisplayMetrics()
-        val window = getSystemService(WindowManager::class.java)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = window.currentWindowMetrics.bounds
-            metrics.apply {
-                widthPixels = bounds.width()
-                heightPixels = bounds.height()
-                densityDpi = resources.configuration.densityDpi
+        val window = getSystemService(WindowManager::class.java) ?: return resources.displayMetrics
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = window.currentWindowMetrics.bounds
+                metrics.apply {
+                    widthPixels = bounds.width()
+                    heightPixels = bounds.height()
+                    densityDpi = resources.configuration.densityDpi
+                }
+            } else {
+                window.defaultDisplay.getRealMetrics(metrics)
+                metrics
             }
-        } else {
-            window.defaultDisplay.getRealMetrics(metrics)
-            metrics
-        }
+        }.getOrElse { resources.displayMetrics }
     }
 
     private fun Intent.qualityLongEdge(): Int = getIntExtra(EXTRA_MAX_LONG_EDGE, DEFAULT_MAX_LONG_EDGE)
@@ -1175,13 +1233,25 @@ class MirrorService : Service() {
                 putExtra(EXTRA_VIDEO_ONLY, videoOnly)
                 putExtra(EXTRA_USE_MICROPHONE, useMicrophone)
             }
-            context.startForegroundService(intent)
+            runCatching {
+                context.startForegroundService(intent)
+            }.onFailure { err ->
+                Log.e(TAG, "Unable to start MirrorService in foreground", err)
+                CrashRecorder.recordNonFatal(context, "MirrorService.start", err)
+                MirrorController.publish(
+                    SessionState.Failed(receiver, context.getString(R.string.error_projection_grant_invalid), err),
+                )
+            }
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, MirrorService::class.java).setAction(ACTION_STOP),
-            )
+            runCatching {
+                context.startService(
+                    Intent(context, MirrorService::class.java).setAction(ACTION_STOP),
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to deliver stop intent to MirrorService", err)
+            }
         }
     }
 }

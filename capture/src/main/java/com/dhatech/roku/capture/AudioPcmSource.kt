@@ -73,6 +73,7 @@ class AudioPcmSource(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start PCM capture", e)
+            close()
             close(e)
         }
 

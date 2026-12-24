@@ -68,7 +68,8 @@ class KiteTileService : TileService() {
             tile.state = Tile.STATE_INACTIVE
             tile.subtitle = getString(R.string.tile_subtitle_idle)
         }
-        tile.updateTile()
+        runCatching { tile.updateTile() }
+            .onFailure { Log.w(TAG, "Unable to update Quick Settings tile", it) }
     }
 
     companion object {
@@ -76,7 +77,14 @@ class KiteTileService : TileService() {
 
         /** Asks the system to rebind the tile so it re-reads [MirrorController.state]. */
         fun requestRefresh(context: Context) {
-            TileService.requestListeningState(context, ComponentName(context, KiteTileService::class.java))
+            runCatching {
+                TileService.requestListeningState(
+                    context.applicationContext,
+                    ComponentName(context.applicationContext, KiteTileService::class.java),
+                )
+            }.onFailure {
+                Log.w(TAG, "Unable to request Quick Settings tile refresh", it)
+            }
         }
     }
 }

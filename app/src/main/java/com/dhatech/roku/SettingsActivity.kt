@@ -89,7 +89,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean =
-        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        runCatching { getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) }
+            .getOrNull() == true
 
     /** "1.0.0 (debug)" — the variant matters when reporting problems. */
     private fun versionLabel(): String {
