@@ -20,7 +20,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.Collections
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Discovers `_airplay._tcp` and `_raop._tcp` receivers through Android's system
@@ -39,14 +42,17 @@ object NsdDiscoverySource {
         val nsd: NsdManager,
         val clientName: String,
         val scope: ProducerScope<Map<String, AirPlayReceiver>>,
-        val executor: java.util.concurrent.ExecutorService,
+        val callbackExecutor: Executor,
     ) {
+        val closed = AtomicBoolean(false)
         val found: MutableMap<String, AirPlayReceiver> =
             Collections.synchronizedMap(linkedMapOf())
         val raopNames: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
         val resolveMutex = Mutex()
-        val callbacks = mutableListOf<NsdManager.DiscoveryListener>()
-        val infoCallbacks = mutableListOf<NsdManager.ServiceInfoCallback>()
+        val callbacks: MutableList<NsdManager.DiscoveryListener> =
+            Collections.synchronizedList(mutableListOf())
+        val infoCallbacks: MutableList<NsdManager.ServiceInfoCallback> =
+            Collections.synchronizedList(mutableListOf())
 
         fun publish() {
             synchronized(found) { scope.trySend(found.toMap()) }
@@ -86,16 +92,14 @@ object NsdDiscoverySource {
         }
 
         fun onServiceFound(service: NsdServiceInfo) {
+            if (closed.get()) return
             if (service.serviceType.startsWith("_raop")) {
                 raopNames.add(service.serviceName)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 registerInfoCallbackApi34(
-                    nsd = nsd,
+                    session = this,
                     service = service,
-                    executor = executor,
-                    infoCallbacks = infoCallbacks,
-                    scope = scope,
                     onResolved = ::recordResolved,
                 )
             } else {
@@ -137,12 +141,23 @@ object NsdDiscoverySource {
             return@callbackFlow
         }
 
-        val executor = Executors.newSingleThreadExecutor()
-        val session = ScanSession(
+        val delegateExecutor = Executors.newSingleThreadExecutor()
+        lateinit var session: ScanSession
+        val safeExecutor = Executor { command ->
+            if (!session.closed.get() && !delegateExecutor.isShutdown) {
+                try {
+                    delegateExecutor.execute(command)
+                } catch (_: RejectedExecutionException) {
+                    // NsdManager delivers late unregister/update callbacks asynchronously
+                    // on ConnectivityThread after shutdown; drop them instead of crashing.
+                }
+            }
+        }
+        session = ScanSession(
             nsd = nsd,
             clientName = BleBeaconScanner.deviceName(context),
             scope = this,
-            executor = executor,
+            callbackExecutor = safeExecutor,
         )
 
         for (type in listOf(SERVICE_AIRPLAY, SERVICE_RAOP)) {
@@ -157,37 +172,44 @@ object NsdDiscoverySource {
         session.publish()
 
         awaitClose {
-            session.callbacks.forEach { listener ->
+            session.closed.set(true)
+            val activeDiscovery = synchronized(session.callbacks) {
+                session.callbacks.toList().also { session.callbacks.clear() }
+            }
+            activeDiscovery.forEach { listener ->
                 runCatching { nsd.stopServiceDiscovery(listener) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                session.infoCallbacks.forEach { cb ->
+                val activeInfo = synchronized(session.infoCallbacks) {
+                    session.infoCallbacks.toList().also { session.infoCallbacks.clear() }
+                }
+                activeInfo.forEach { cb ->
                     runCatching { nsd.unregisterServiceInfoCallback(cb) }
                 }
             }
-            executor.shutdownNow()
+            runCatching { delegateExecutor.shutdown() }
         }
     }.conflate()
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun registerInfoCallbackApi34(
-        nsd: NsdManager,
+        session: ScanSession,
         service: NsdServiceInfo,
-        executor: java.util.concurrent.Executor,
-        infoCallbacks: MutableList<NsdManager.ServiceInfoCallback>,
-        scope: ProducerScope<Map<String, AirPlayReceiver>>,
         onResolved: suspend (String, String, InetAddress, Int, Map<String, String>) -> Unit,
     ) {
+        if (session.closed.get()) return
         val cb = object : NsdManager.ServiceInfoCallback {
             override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
                 Log.d(TAG, "ServiceInfoCallback reg failed ($errorCode) for ${service.serviceName}")
             }
 
             override fun onServiceUpdated(info: NsdServiceInfo) {
+                if (session.closed.get()) return
                 val host = info.hostAddresses.firstOrNull { it is Inet4Address }
                     ?: info.hostAddresses.firstOrNull()
                     ?: return
-                scope.launch(Dispatchers.IO) {
+                session.scope.launch(Dispatchers.IO) {
+                    if (session.closed.get()) return@launch
                     onResolved(
                         info.serviceName,
                         info.serviceType,
@@ -202,9 +224,13 @@ object NsdDiscoverySource {
 
             override fun onServiceInfoCallbackUnregistered() = Unit
         }
-        infoCallbacks.add(cb)
         runCatching {
-            nsd.registerServiceInfoCallback(service, executor, cb)
+            session.nsd.registerServiceInfoCallback(service, session.callbackExecutor, cb)
+            if (session.closed.get()) {
+                runCatching { session.nsd.unregisterServiceInfoCallback(cb) }
+            } else {
+                session.infoCallbacks.add(cb)
+            }
         }.onFailure {
             Log.d(TAG, "registerServiceInfoCallback failed for ${service.serviceName}: ${it.message}")
         }
